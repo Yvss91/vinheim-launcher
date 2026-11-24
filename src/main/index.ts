@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { version as launcherVersion } from '../../package.json'
 
-import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type ResolvedServer, type ServerStatus } from '../shared/contracts'
+import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type ResolvedServer, type ServerStatus } from '../shared/contracts'
 import { isAllowedExternalUrl, launcherSettingsSchema, resolveGameServer } from '../shared/validation'
 import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
@@ -88,7 +88,7 @@ function createWindow(): void {
   })
   mainWindow.once('ready-to-show', () => { mainWindow?.show(); void capture() })
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedExternalUrl(url, community.panelUrl)) void shell.openExternal(url)
+    if (allowedLink(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   mainWindow.webContents.on('will-navigate', (event, url) => { if (!url.startsWith('file:') && !url.startsWith('http://localhost:')) event.preventDefault() })
@@ -106,11 +106,16 @@ async function capture(): Promise<void> {
   app.quit()
 }
 
-async function communityLinks(): Promise<{ discord: string; help: string }> {
+const siteUrl = (process.env.VINHEIM_SITE_URL || DEFAULT_SITE_URL).replace(/\/$/, '')
+
+// Liens ouvrables : Discord, le panel, et le site (bouton Actualites), meme s'il change de domaine un jour
+const allowedLink = (url: string): boolean => isAllowedExternalUrl(url, community.panelUrl) || isAllowedExternalUrl(url, siteUrl)
+
+async function communityLinks(): Promise<{ discord: string; help: string; site: string }> {
   const feed = await community.feed()
   const discord = feed.data?.discordInvite || LINKS.discord
   const help = process.env.VINHEIM_HELP_URL || DEFAULT_HELP_URL || discord
-  return { discord, help }
+  return { discord, help, site: siteUrl }
 }
 
 function registerIpc(): void {
@@ -140,7 +145,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.settingsSave, (_event, raw) => settings.save(launcherSettingsSchema.parse(raw)))
   ipcMain.handle(IPC.logsExport, async () => { const result = await dialog.showSaveDialog({ defaultPath: 'vinheim-launcher.log' }); if (result.canceled || !result.filePath) return null; const { copyFile } = await import('node:fs/promises'); await copyFile(logger.getPath(), result.filePath).catch(() => writeFile(result.filePath!, 'Aucun log disponible.\n', 'utf8')); return result.filePath })
   ipcMain.handle(IPC.openExternal, (_event, raw: unknown) => {
-    if (typeof raw !== 'string' || !isAllowedExternalUrl(raw, community.panelUrl)) throw new Error('Lien refusé.')
+    if (typeof raw !== 'string' || !allowedLink(raw)) throw new Error('Lien refusé.')
     return shell.openExternal(raw)
   })
   ipcMain.handle(IPC.linksCommunity, () => communityLinks())

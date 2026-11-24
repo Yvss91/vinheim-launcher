@@ -12,7 +12,7 @@ export default function App(): React.JSX.Element {
   const [game, setGame] = useState<GameDetection | null>(null)
   const [steamRunning, setSteamRunning] = useState<boolean | null>(null)
   const [server, setServer] = useState<ServerStatus | null>(null)
-  const [links, setLinks] = useState<{ discord: string; help: string } | null>(null)
+  const [links, setLinks] = useState<{ discord: string; help: string; site: string } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -93,6 +93,7 @@ export default function App(): React.JSX.Element {
       <div className="actions">
         <button className="play" disabled={mainDisabled} onClick={() => void onMain()}>{mainLabel}</button>
         {/* Aide = le Discord (salon d'aide si configure) : un seul bouton */}
+        <button className="small" onClick={() => open(links?.site)} disabled={!links}>Actualités</button>
         <button className="small" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
       </div>
 

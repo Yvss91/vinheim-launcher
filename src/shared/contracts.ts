@@ -132,6 +132,8 @@ export const DEFAULT_MAP_MANIFEST_URL = ''
 export const DEFAULT_PANEL_URL = 'https://51-38-115-118.sslip.io'
 // Bouton Aide : salon d'aide du Discord (VINHEIM_HELP_URL au build) ; vide = invitation Discord du panel
 export const DEFAULT_HELP_URL = ''
+// Bouton Actualites : le site Vinheim (VINHEIM_SITE_URL au build). A changer ici quand le vrai domaine existera
+export const DEFAULT_SITE_URL = 'https://51-38-115-118.sslip.io'
 
 export const IPC = {
   windowMinimize: 'window:minimize',
@@ -179,8 +181,8 @@ export type VinheimDesktopApi = {
   game: { detect(): Promise<GameDetection>; install(): Promise<void>; launch(): Promise<LaunchResult> }
   settings: { get(): Promise<LauncherSettings>; save(settings: LauncherSettings): Promise<LauncherSettings> }
   logs: { export(): Promise<string | null> }
-  // community : liens des boutons Discord et Aide (Aide = salon d'aide, sinon l'invitation Discord)
-  links: { open(url: string): Promise<void>; community(): Promise<{ discord: string; help: string }> }
+  // community : liens des boutons Aide (salon d'aide, sinon l'invitation Discord) et Actualites (le site)
+  links: { open(url: string): Promise<void>; community(): Promise<{ discord: string; help: string; site: string }> }
   community: { feed(force?: boolean): Promise<CommunityFeed> }
   update: { state(): Promise<UpdateState>; install(): Promise<void>; onChange(listener: (state: UpdateState) => void): () => void }
   // Compte Steam ouvert sur ce PC (connexion obligatoire avec Discord) ; open = ouvre le client Steam
