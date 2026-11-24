@@ -66,6 +66,6 @@ describe('mini launcher : mise a jour du launcher', () => {
     expect(launcherUpdateView({ status: 'downloading', version: '', percent: 150 })).toMatchObject({ percent: 100, line: 'Nouvelle version du launcher : téléchargement' })
     const ready = launcherUpdateView({ status: 'ready', version: '0.4.3' })
     expect(ready?.phase).toBe('ready')
-    expect(ready?.line).toBe('Nouvelle version du launcher 0.4.3 prête')
+    expect(ready?.line).toBe('Nouvelle version du launcher 0.4.3 : installation')
   })
 })

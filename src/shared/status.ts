@@ -91,6 +91,6 @@ export function launcherUpdateView(update: UpdateState | null): LauncherUpdateVi
   if (!update) return null
   const v = 'version' in update && update.version ? ` ${update.version}` : ''
   if (update.status === 'downloading') return { phase: 'downloading', line: `Nouvelle version du launcher${v} : téléchargement`, percent: Math.max(0, Math.min(100, Math.round(update.percent || 0))) }
-  if (update.status === 'ready') return { phase: 'ready', line: `Nouvelle version du launcher${v} prête`, sub: 'Clique sur METTRE À JOUR : le launcher redémarre tout seul (quelques secondes).' }
+  if (update.status === 'ready') return { phase: 'ready', line: `Nouvelle version du launcher${v} : installation`, sub: 'Le launcher redémarre tout seul dans quelques secondes.' }
   return null
 }
