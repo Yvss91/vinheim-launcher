@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type ResolvedServer, type ServerStatus } from '../shared/contracts'
+import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
 import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
 import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
@@ -32,7 +32,7 @@ const map = new MapService({
 })
 const updater = new LauncherUpdateService(state => mainWindow?.webContents.send(IPC.updateChanged, state), message => void logger.write('warning', message))
 
-// Apercus pour les captures (npm run dev seulement, jamais dans un build) : VINHEIM_PREVIEW=update|scan|ready|problem|disk
+// Apercus pour les captures (npm run dev seulement, jamais dans un build) : VINHEIM_PREVIEW=update|scan|ready|problem|disk|maj|majprete
 const preview = !app.isPackaged ? process.env.VINHEIM_PREVIEW ?? '' : ''
 const PREVIEW_MAP: Record<string, MapState> = {
   update: { status: 'downloading', version: '4', name: 'VinlandHiver', doneBytes: 1.24 * 1024 ** 3, totalBytes: 4.6 * 1024 ** 3, bytesPerSecond: 11.8 * 1024 ** 2, folder: 'D:' },
@@ -41,6 +41,7 @@ const PREVIEW_MAP: Record<string, MapState> = {
   problem: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' },
   disk: { status: 'error', reason: 'disk', needBytes: 3.2 * 1024 ** 3, message: '', folder: 'D:' }
 }
+const PREVIEW_UPDATE: Record<string, UpdateState> = { maj: { status: 'downloading', version: '0.4.3', percent: 37 }, majprete: { status: 'ready', version: '0.4.3' } }
 const PREVIEW_GAME: GameDetection = { steamFound: true, installed: true, appId: '2189700', appName: 'nanos world Playtest' }
 const PREVIEW_SERVER: ServerStatus = { online: true, players: 12, maxPlayers: 64, latency: 28 }
 
@@ -142,7 +143,7 @@ function registerIpc(): void {
     return shell.openExternal(raw)
   })
   ipcMain.handle(IPC.linksCommunity, () => communityLinks())
-  ipcMain.handle(IPC.updateState, () => updater.current())
+  ipcMain.handle(IPC.updateState, () => PREVIEW_UPDATE[preview] ?? updater.current())
   ipcMain.handle(IPC.updateInstall, () => updater.install())
   ipcMain.handle(IPC.steamOpen, () => shell.openExternal('steam://open/main'))
   ipcMain.handle(IPC.steamRunning, () => steamRunning())

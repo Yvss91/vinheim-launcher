@@ -1,4 +1,4 @@
-import type { GameDetection, MapState, ServerStatus } from './contracts'
+import type { GameDetection, MapState, ServerStatus, UpdateState } from './contracts'
 import { formatBytes, formatEta } from './map'
 
 // Ce qu'affiche le mini launcher, decide ici (fonction pure, testee) a partir de l'etat du jeu, de Steam,
@@ -79,4 +79,18 @@ export function serverLine(server: ServerStatus | null): string {
 export function mapLine(map: MapState): string {
   if ('version' in map && map.version) return `Carte v${map.version}`
   return ''
+}
+
+// Mise a jour du launcher lui-meme (GitHub Releases) : prioritaire sur tout le reste a l'ecran. null = rien a
+// montrer (a jour, verification en cours, ou echec : on laisse jouer avec la version actuelle).
+export type LauncherUpdateView =
+  | { phase: 'downloading'; line: string; percent: number }
+  | { phase: 'ready'; line: string; sub: string }
+
+export function launcherUpdateView(update: UpdateState | null): LauncherUpdateView | null {
+  if (!update) return null
+  const v = 'version' in update && update.version ? ` ${update.version}` : ''
+  if (update.status === 'downloading') return { phase: 'downloading', line: `Nouvelle version du launcher${v} : téléchargement`, percent: Math.max(0, Math.min(100, Math.round(update.percent || 0))) }
+  if (update.status === 'ready') return { phase: 'ready', line: `Nouvelle version du launcher${v} prête`, sub: 'Clique sur METTRE À JOUR : le launcher redémarre tout seul (quelques secondes).' }
+  return null
 }

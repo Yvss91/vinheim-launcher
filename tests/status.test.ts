@@ -55,3 +55,17 @@ describe('mini launcher : etat affiche', () => {
     expect(gigabytes(1)).toBe('0,1 Go')
   })
 })
+
+describe('mini launcher : mise a jour du launcher', () => {
+  it('telechargement puis pret, rien sinon', async () => {
+    const { launcherUpdateView } = await import('../src/shared/status')
+    expect(launcherUpdateView(null)).toBeNull()
+    for (const status of ['idle', 'disabled', 'checking', 'up-to-date'] as const) expect(launcherUpdateView({ status })).toBeNull()
+    expect(launcherUpdateView({ status: 'error', message: 'x' })).toBeNull()
+    expect(launcherUpdateView({ status: 'downloading', version: '0.4.3', percent: 41.6 })).toEqual({ phase: 'downloading', line: 'Nouvelle version du launcher 0.4.3 : téléchargement', percent: 42 })
+    expect(launcherUpdateView({ status: 'downloading', version: '', percent: 150 })).toMatchObject({ percent: 100, line: 'Nouvelle version du launcher : téléchargement' })
+    const ready = launcherUpdateView({ status: 'ready', version: '0.4.3' })
+    expect(ready?.phase).toBe('ready')
+    expect(ready?.line).toBe('Nouvelle version du launcher 0.4.3 prête')
+  })
+})
