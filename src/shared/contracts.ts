@@ -89,6 +89,8 @@ export type MapState =
   | { status: 'downloading' | 'paused'; version: string; name: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; folder: string; retryInSeconds?: number }
   // verifying : tout est telecharge et verifie, la nouvelle carte remplace l'ancienne (quelques secondes)
   | { status: 'verifying'; version: string; name: string; folder: string }
+  // scanning : verification complete des fichiers deja installes (sha256 de chacun), au demarrage du launcher
+  | { status: 'scanning'; version: string; name: string; doneBytes: number; totalBytes: number; folder: string }
   | { status: 'error'; message: string; folder: string | null; reason?: MapProblem; needBytes?: number }
 
 export type ManifestFile = { path: string; size: number; sha256: string; downloadUrl: string }
@@ -165,6 +167,7 @@ export const IPC = {
   mapCheck: 'map:check',
   mapDownload: 'map:download',
   mapPause: 'map:pause',
+  mapVerify: 'map:verify',
   mapOpenFolder: 'map:open-folder',
   mapChanged: 'map:changed'
 } as const
@@ -183,5 +186,5 @@ export type VinheimDesktopApi = {
   // Compte Steam ouvert sur ce PC (connexion obligatoire avec Discord) ; open = ouvre le client Steam
   // running = Steam ouvert et connecte sur ce PC (necessaire pour lancer nanos world)
   steam: { detect(): Promise<SteamAccount>; open(): Promise<void>; running(): Promise<boolean> }
-  map: { state(): Promise<MapState>; check(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; openFolder(): Promise<void>; onChange(listener: (state: MapState) => void): () => void }
+  map: { state(): Promise<MapState>; check(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; verify(): Promise<MapState>; openFolder(): Promise<void>; onChange(listener: (state: MapState) => void): () => void }
 }

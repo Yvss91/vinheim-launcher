@@ -55,6 +55,8 @@ export default function App(): React.JSX.Element {
   const mainLabel = view.phase === 'problem' ? (view.action === 'install' ? 'INSTALLER' : view.action === 'steam' ? 'OUVRIR STEAM' : 'RÉESSAYER') : 'JOUER'
   const mainDisabled = busy || view.phase === 'update' || view.phase === 'checking'
   const open = (url: string | undefined): void => { if (url) void api.links.open(url) }
+  // Verification complete a la demande : seulement quand la carte est installee et que rien d'autre ne tourne
+  const canVerify = map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt')
 
   return (
     <div className="mini">
@@ -90,13 +92,16 @@ export default function App(): React.JSX.Element {
 
       <div className="actions">
         <button className="play" disabled={mainDisabled} onClick={() => void onMain()}>{mainLabel}</button>
-        <button className="small" onClick={() => open(links?.discord)} disabled={!links}>Discord</button>
+        {/* Aide = le Discord (salon d'aide si configure) : un seul bouton */}
         <button className="small" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
       </div>
 
       <footer className="foot">
         <span className={server?.online ? 'foot-server on' : 'foot-server'}>{serverLine(server)}</span>
-        <span>{mapLine(map)}</span>
+        <span className="foot-right">
+          {canVerify && <button className="foot-link" onClick={() => void api.map.verify()}>Vérifier les fichiers</button>}
+          <span>{mapLine(map)}</span>
+        </span>
       </footer>
     </div>
   )

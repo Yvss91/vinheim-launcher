@@ -36,6 +36,7 @@ const api: VinheimDesktopApi = {
     check: () => ipcRenderer.invoke(IPC.mapCheck),
     download: () => ipcRenderer.invoke(IPC.mapDownload),
     pause: () => ipcRenderer.invoke(IPC.mapPause),
+    verify: () => ipcRenderer.invoke(IPC.mapVerify),
     openFolder: () => ipcRenderer.invoke(IPC.mapOpenFolder),
     onChange: listener => {
       const handler = (_event: IpcRendererEvent, state: MapState): void => listener(state)

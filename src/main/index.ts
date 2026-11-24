@@ -33,11 +33,12 @@ const map = new MapService({
 })
 const updater = new LauncherUpdateService(state => mainWindow?.webContents.send(IPC.updateChanged, state), message => void logger.write('warning', message))
 
-// Apercus pour les captures (npm run dev seulement, jamais dans un build) : VINHEIM_PREVIEW=update|ready|problem|disk
+// Apercus pour les captures (npm run dev seulement, jamais dans un build) : VINHEIM_PREVIEW=update|scan|ready|problem|disk
 const preview = !app.isPackaged ? process.env.VINHEIM_PREVIEW ?? '' : ''
 const PREVIEW_MAP: Record<string, MapState> = {
   update: { status: 'downloading', version: '4', name: 'VinlandHiver', doneBytes: 1.24 * 1024 ** 3, totalBytes: 4.6 * 1024 ** 3, bytesPerSecond: 11.8 * 1024 ** 2, folder: 'D:' },
   ready: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' },
+  scan: { status: 'scanning', version: '4', name: 'VinlandHiver', doneBytes: 2.9 * 1024 ** 3, totalBytes: 4.6 * 1024 ** 3, folder: 'D:' },
   problem: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' },
   disk: { status: 'error', reason: 'disk', needBytes: 3.2 * 1024 ** 3, message: '', folder: 'D:' }
 }
@@ -122,9 +123,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.gameDetect, () => preview ? PREVIEW_GAME : gameLauncher.detect())
   ipcMain.handle(IPC.gameInstall, () => gameLauncher.install())
   ipcMain.handle(IPC.gameLaunch, async () => {
-    // JOUER refuse tant que la carte n'est pas complete ET verifiee
-    const mapState = map.current()
-    if (mapState.status !== 'ready' && mapState.status !== 'disabled') return { success: false, message: 'Attends la fin de la mise à jour de la carte.' }
+    // JOUER refuse tant que la carte n'est pas complete ET verifiee : controle rapide de tous les fichiers juste avant
+    // (taille + date, re-hash de ceux qui ont change) ; un fichier abime ou manquant part au retelechargement
+    if (map.busy()) return { success: false, message: 'Attends la fin de la mise à jour de la carte.' }
+    const mapState = preview ? map.current() : await map.check()
+    if (mapState.status === 'missing' || mapState.status === 'outdated') { void map.download(); return { success: false, message: 'Des fichiers de la carte sont abîmés ou manquants : réparation en cours.' } }
+    if (mapState.status !== 'ready' && mapState.status !== 'disabled' && !preview) return { success: false, message: 'La carte n’est pas prête. Réessaie dans un instant.' }
     if (!steamRunning()) return { success: false, message: 'Ouvre Steam, puis Réessayer.' }
     const [prefs, server] = await Promise.all([settings.get(), currentServer()])
     const result = await gameLauncher.launch(CONNECT_ARGS, server)
@@ -154,6 +158,13 @@ function registerIpc(): void {
     return map.download()
   })
   ipcMain.handle(IPC.mapPause, () => map.pause())
+  // Verification complete a la demande (sha256 de chaque fichier), puis reparation automatique si besoin
+  ipcMain.handle(IPC.mapVerify, async () => {
+    if (PREVIEW_MAP[preview]) return PREVIEW_MAP[preview]
+    const state = await map.verify()
+    if (state.status === 'missing' || state.status === 'outdated') void map.download()
+    return state
+  })
   ipcMain.handle(IPC.mapOpenFolder, async () => { const folder = map.folder(); if (folder) await shell.openPath(path.join(folder, 'Assets')) })
 }
 

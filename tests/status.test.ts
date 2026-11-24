@@ -25,6 +25,9 @@ describe('mini launcher : etat affiche', () => {
     const r = view({ map: { status: 'downloading', version: '4', name: 'V', doneBytes: 1, totalBytes: 4, bytesPerSecond: 0, folder: 'D:', retryInSeconds: 8 } })
     expect(r.phase === 'update' && r.line).toBe('Connexion coupée, nouvel essai dans 8 s')
     expect(view({ map: { status: 'verifying', version: '4', name: 'V', folder: 'D:' } }).phase).toBe('update')
+    const scan = view({ map: { status: 'scanning', version: '4', name: 'V', doneBytes: 1, totalBytes: 4, folder: 'D:' } })
+    expect(scan).toMatchObject({ phase: 'update', line: 'Vérification des fichiers de la carte…', percent: 25, canPause: false })
+    expect(view({ map: { status: 'outdated', version: '4', name: 'V', installed: '4', downloadBytes: 10, files: 1, folder: 'D:' } })).toMatchObject({ line: 'Réparation de fichiers de la carte…' })
   })
 
   it('la mise a jour passe avant Steam et le serveur (JOUER grise tant que la carte n est pas verifiee)', () => {

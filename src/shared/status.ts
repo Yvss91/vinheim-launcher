@@ -36,7 +36,7 @@ export function computeView({ game, map, steamRunning, server }: ViewInput): Lau
     case 'checking': return { phase: 'checking', line: 'Vérification de la carte…' }
     case 'missing':
     case 'outdated':
-      return { phase: 'update', line: map.status === 'missing' ? 'Préparation du téléchargement de la carte…' : 'Nouvelle version de la carte…', percent: 0, detail: formatBytes(map.downloadBytes), paused: false, canPause: false }
+      return { phase: 'update', line: map.status === 'missing' ? 'Préparation du téléchargement de la carte…' : map.installed === map.version ? 'Réparation de fichiers de la carte…' : 'Nouvelle version de la carte…', percent: 0, detail: formatBytes(map.downloadBytes), paused: false, canPause: false }
     case 'downloading':
     case 'paused': {
       const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
@@ -46,6 +46,10 @@ export function computeView({ game, map, steamRunning, server }: ViewInput): Lau
       const left = map.bytesPerSecond > 0 ? formatEta((map.totalBytes - map.doneBytes) / map.bytesPerSecond) : ''
       const speed = map.bytesPerSecond > 0 ? ` · ${formatBytes(map.bytesPerSecond)}/s` : ''
       return { phase: 'update', line: `Mise à jour de la carte ${map.version}`, percent, detail: `${sizes}${speed}${left ? ` · ${left} restantes` : ''}`, paused: false, canPause: true }
+    }
+    case 'scanning': {
+      const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
+      return { phase: 'update', line: 'Vérification des fichiers de la carte…', percent, detail: `${formatBytes(map.doneBytes)} / ${formatBytes(map.totalBytes)} vérifiés`, paused: false, canPause: false }
     }
     case 'verifying': return { phase: 'update', line: 'Installation de la nouvelle carte…', percent: 100, detail: 'Vérification terminée', paused: false, canPause: false }
     case 'error':

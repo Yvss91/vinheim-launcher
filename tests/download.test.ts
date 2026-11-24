@@ -223,4 +223,54 @@ describe('telechargement blinde de la map', () => {
     expect((await map.download()).status).toBe('ready')
     expect(sha(await readFile(installed('i.pak')))).toBe(sha(data))
   })
+
+  it('fichier juste « touche » (date changee, contenu intact) : re-hashe, garde, rien a retelecharger', async () => {
+    await setup()
+    const data = big('j', 8192)
+    publish('1', { 'j.pak': data })
+    const map = service()
+    expect((await map.download()).status).toBe('ready')
+    const before = requests.length
+    const later = new Date(Date.now() + 120_000)
+    await utimes(installed('j.pak'), later, later)
+    expect((await map.check()).status).toBe('ready')
+    expect((await map.check()).status).toBe('ready')
+    expect(requests.length).toBe(before)
+  })
+
+  it('verification complete a la demande : trouve un fichier abime meme a taille et date identiques, puis repare', async () => {
+    await setup()
+    const a = big('k', 64 * 1024)
+    const b = big('l', 32 * 1024)
+    publish('1', { 'k.pak': a, 'l.pak': b })
+    const states: MapState[] = []
+    const map = service(states)
+    expect((await map.download()).status).toBe('ready')
+    // corruption sournoise : meme taille, date remise a l'identique -> le controle rapide ne peut pas la voir
+    const { stat } = await import('node:fs/promises')
+    const s = await stat(installed('k.pak'))
+    const bad = Buffer.from(a); bad[100] = (bad[100] ?? 0) ^ 0xff
+    await writeFile(installed('k.pak'), bad)
+    await utimes(installed('k.pak'), s.atime, s.mtime)
+    expect((await map.check()).status).toBe('ready')
+    const verified = await map.verify()
+    expect(states.some(x => x.status === 'scanning' && x.totalBytes === a.length + b.length)).toBe(true)
+    expect(verified.status).toBe('outdated')
+    expect(verified.status === 'outdated' && verified.files).toBe(1)
+    expect((await map.download()).status).toBe('ready')
+    expect(sha(await readFile(installed('k.pak')))).toBe(sha(a))
+    expect((await map.verify()).status).toBe('ready')
+  })
+
+  it('fichier supprime a la main : detecte et retelecharge', async () => {
+    await setup()
+    const data = big('m', 4096)
+    publish('1', { 'm.pak': data })
+    const map = service()
+    expect((await map.download()).status).toBe('ready')
+    await rm(installed('m.pak'))
+    expect((await map.check()).status).toBe('outdated')
+    expect((await map.download()).status).toBe('ready')
+    expect(sha(await readFile(installed('m.pak')))).toBe(sha(data))
+  })
 })

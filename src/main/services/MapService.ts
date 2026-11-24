@@ -99,6 +99,7 @@ export class MapService {
     if (!parsed.ok) return this.set({ status: 'error', reason: 'manifest', message: parsed.message, folder })
     this.manifest = parsed.manifest
     const record = await this.readRecord()
+    await this.recheckTouched(parsed.manifest, record, folder)
     const plan = this.plan(parsed.manifest, record, folder)
     const status = mapStatus(record, plan)
     const base = { version: parsed.manifest.version, name: parsed.manifest.name, folder }
@@ -107,6 +108,68 @@ export class MapService {
       return this.set({ status: 'ready', ...base })
     }
     return this.set({ status, ...base, installed: record.version, downloadBytes: plan.bytes, files: plan.files.length })
+  }
+
+  // Controle rapide (avant chaque JOUER et a chaque demarrage) : taille et date de chaque fichier comparees a ce que
+  // le launcher a pose. Un fichier dont seule la date a change est re-hashe : intact -> on garde, abime -> a retelecharger.
+  private async recheckTouched(manifest: MapManifest, record: LocalMapRecord, folder: string): Promise<void> {
+    let changed = false
+    for (const file of manifest.files) {
+      const known = record.files[file.path]
+      if (!known || known.sha256 !== file.sha256 || known.size !== file.size || known.mtime === undefined) continue
+      const disk = statOf(path.join(folder, ...file.path.split('/')))
+      if (!disk || disk.size !== file.size || Math.abs(disk.mtime - known.mtime) <= 2000) continue
+      const intact = (await hashOf(path.join(folder, ...file.path.split('/')))).digest('hex') === file.sha256
+      if (intact) record.files[file.path] = { ...known, mtime: disk.mtime }
+      else delete record.files[file.path]
+      changed = true
+    }
+    if (changed) await this.writeRecord(record)
+  }
+
+  // Verification complete a la demande (lien « Verifier les fichiers ») : sha256 de CHAQUE fichier installe, avec
+  // progression. Tout fichier abime ou manquant sort du registre : le controle suivant le retelecharge.
+  async verify(): Promise<MapState> {
+    if (this.abort) return this.state
+    if (!this.manifest) await this.check()
+    const manifest = this.manifest
+    const folder = this.folder()
+    if (!manifest || !folder) return this.state
+    const controller = new AbortController()
+    this.abort = controller
+    const base = { version: manifest.version, name: manifest.name, folder }
+    try {
+      const record = await this.readRecord()
+      const installed = manifest.files.filter(file => { const known = record.files[file.path]; return known && known.sha256 === file.sha256 && known.size === file.size })
+      const totalBytes = installed.reduce((sum, file) => sum + file.size, 0)
+      let doneBytes = 0
+      let lastEmit = 0
+      this.set({ status: 'scanning', ...base, doneBytes, totalBytes })
+      let bad = 0
+      for (const file of installed) {
+        const target = path.join(folder, ...file.path.split('/'))
+        const disk = statOf(target)
+        let ok = !!disk && disk.size === file.size
+        if (ok) {
+          const hash = createHash('sha256')
+          await new Promise<void>((resolve, reject) => {
+            createReadStream(target).on('data', chunk => {
+              hash.update(chunk); doneBytes += chunk.length
+              const now = Date.now()
+              if (now - lastEmit >= PROGRESS_EVERY_MS) { lastEmit = now; this.set({ status: 'scanning', ...base, doneBytes, totalBytes }) }
+            }).on('end', () => resolve()).on('error', reject)
+          })
+          ok = hash.digest('hex') === file.sha256
+        } else doneBytes += file.size
+        if (ok) record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: disk?.mtime }
+        else { delete record.files[file.path]; bad++ }
+      }
+      await this.writeRecord(record)
+      this.options.log(`Map : vérification complète, ${installed.length} fichier(s), ${bad} à retélécharger.`)
+    } catch (error) {
+      this.options.log(`Map : vérification interrompue (${String(error)})`)
+    } finally { this.abort = null }
+    return this.check()
   }
 
   // Pause : on coupe la connexion, les .part restent sur le disque et la reprise repart du meme octet
