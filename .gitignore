@@ -1,0 +1,10 @@
+node_modules/
+out/
+dist/
+*-preview.png
+.env
+.env.local
+logs/
+*.log
+coverage/
+*.tsbuildinfo

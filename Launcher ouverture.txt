@@ -1,0 +1,2 @@
+cd "D:\VikingRP\8.Launcher"
+npm.cmd run dev
