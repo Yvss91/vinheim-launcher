@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
       // Le launcher installe n'a pas de .env : panel et serveur de secours sont figes dans le build.
       // Le serveur du panel (Launcher > Reglages > Serveur de jeu) passe avant celui-ci.
       define: Object.fromEntries(
-        ['VINHEIM_PANEL_URL', 'VINHEIM_SERVER_HOST', 'VINHEIM_SERVER_PORT', 'VINHEIM_SERVER_QUERY_PORT', 'VINHEIM_DEV_SERVER_PORT', 'VINHEIM_DEV_SERVER_QUERY_PORT', 'VINHEIM_MAP_MANIFEST_URL']
+        ['VINHEIM_PANEL_URL', 'VINHEIM_SERVER_HOST', 'VINHEIM_SERVER_PORT', 'VINHEIM_SERVER_QUERY_PORT', 'VINHEIM_DEV_SERVER_PORT', 'VINHEIM_DEV_SERVER_QUERY_PORT', 'VINHEIM_MAP_MANIFEST_URL', 'VINHEIM_HELP_URL']
           .filter(key => process.env[key])
           .map(key => [`process.env.${key}`, JSON.stringify(process.env[key])])
       )

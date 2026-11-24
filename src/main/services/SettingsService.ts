@@ -5,11 +5,11 @@ import type { GameServerAddress, LauncherSettings } from '../../shared/contracts
 import { launcherSettingsSchema } from '../../shared/validation'
 
 // Adresse de secours, figee au build (define dans electron.vite.config.ts, depuis le .env) ;
-// sans .env : serveur MAIN local (Config.toml : port 7807, query 7808)
+// sans .env : serveur Vinheim du VPS (Config.toml du VPS : port 7777, query 7778)
 export const buildServer = (): GameServerAddress => ({
-  host: process.env.VINHEIM_SERVER_HOST || '127.0.0.1',
-  port: Number(process.env.VINHEIM_SERVER_PORT || 7807),
-  queryPort: Number(process.env.VINHEIM_SERVER_QUERY_PORT || 7808)
+  host: process.env.VINHEIM_SERVER_HOST || '51.38.115.118',
+  port: Number(process.env.VINHEIM_SERVER_PORT || 7777),
+  queryPort: Number(process.env.VINHEIM_SERVER_QUERY_PORT || 7778)
 })
 
 // Ports du serveur DEV (Config.toml du DEV : port 7797, query 7798), surchargeables au build

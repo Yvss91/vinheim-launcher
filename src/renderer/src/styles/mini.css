@@ -1,0 +1,51 @@
+/* Mini launcher Vinheim : une fenetre de 480 x 300, sombre et sobre. Rouge officiel #a81e24, Anton pour le bouton,
+   Barlow pour le texte. Boutons plats, pas de verre, pas d'effet au survol, pas d'icone inventee. */
+@font-face { font-family: "Vinheim Anton"; font-weight: 400; font-display: block; src: url("../assets/fonts/anton-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Vinheim Barlow"; font-weight: 600; font-display: block; src: url("../assets/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Vinheim Barlow"; font-weight: 700; font-display: block; src: url("../assets/fonts/barlow-semi-condensed-latin-700-normal.woff2") format("woff2"); }
+
+:root {
+  color-scheme: dark;
+  --ink: #0e0b0c; --plate: #181314; --plate2: #231c1d; --line: rgba(236, 227, 211, .1);
+  --bone: #ece3d3; --bone2: #b9ac98; --dim: #7c7064;
+  --red: #a81e24; --ok: #8fc18a;
+  --text: "Vinheim Barlow", "Segoe UI", sans-serif;
+  --title: "Vinheim Anton", Impact, sans-serif;
+  font-family: var(--text); font-weight: 600; font-size: 14px; color: var(--bone); background: var(--ink); font-synthesis: none;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { margin: 0; overflow: hidden; background: var(--ink); user-select: none; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+button:disabled { cursor: default; }
+button:focus-visible { outline: 1px solid var(--bone2); outline-offset: 2px; }
+p { margin: 0; }
+
+.mini { height: 100%; display: flex; flex-direction: column; padding: 0 24px; }
+
+.bar { -webkit-app-region: drag; display: flex; align-items: center; gap: 4px; height: 28px; margin: 0 -24px; padding: 0 6px 0 12px; }
+.bar-title { flex: 1; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.bar-btn { -webkit-app-region: no-drag; width: 28px; height: 24px; font-size: 12px; color: var(--bone2); }
+
+.logo { display: block; height: 62px; width: auto; margin: 4px auto 14px; }
+
+.state { min-height: 58px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.state-row { display: flex; align-items: baseline; gap: 12px; }
+.state-line { flex: 1; font-size: 15px; font-weight: 700; text-align: left; }
+.state > .state-line { text-align: center; }
+.state-title { font-size: 15px; font-weight: 700; color: var(--bone); text-align: center; }
+.state-sub { font-size: 12.5px; color: var(--bone2); text-align: center; }
+.state-row + .progress + .state-sub { text-align: left; }
+.link { font-size: 12.5px; font-weight: 700; color: var(--bone2); text-decoration: underline; text-underline-offset: 3px; }
+
+.progress { height: 4px; background: var(--plate2); }
+.progress-fill { height: 100%; background: var(--red); }
+
+.actions { display: flex; gap: 8px; margin-top: 14px; }
+.play { flex: 1; height: 46px; background: var(--red); color: var(--bone); font-family: var(--title); font-size: 21px; letter-spacing: .08em; }
+.play:disabled { background: var(--plate2); color: var(--dim); }
+.small { width: 76px; height: 46px; background: var(--plate); border: 1px solid var(--line); font-size: 13px; color: var(--bone2); }
+.small:disabled { color: var(--dim); }
+
+.foot { margin-top: auto; display: flex; justify-content: space-between; height: 30px; align-items: center; font-size: 11.5px; color: var(--dim); border-top: 1px solid var(--line); margin-left: -24px; margin-right: -24px; padding: 0 24px; }
+.foot-server.on { color: var(--ok); }

@@ -127,7 +127,9 @@ export const LINKS = { discord: 'https://discord.gg/' } as const
 // Manifeste de la map (Cloudflare R2). Vide = pas de telechargement de map. Surcharge par VINHEIM_MAP_MANIFEST_URL au build
 export const DEFAULT_MAP_MANIFEST_URL = ''
 // Panel du bot Discord (Vercel). Surcharge possible par VINHEIM_PANEL_URL au build / en dev
-export const DEFAULT_PANEL_URL = 'https://vinheim-admin.vercel.app'
+export const DEFAULT_PANEL_URL = 'https://51-38-115-118.sslip.io'
+// Bouton Aide : salon d'aide du Discord (VINHEIM_HELP_URL au build) ; vide = invitation Discord du panel
+export const DEFAULT_HELP_URL = ''
 
 export const IPC = {
   windowMinimize: 'window:minimize',
@@ -157,6 +159,8 @@ export const IPC = {
   accountReport: 'account:report',
   steamDetect: 'steam:detect',
   steamOpen: 'steam:open',
+  steamRunning: 'steam:running',
+  linksCommunity: 'links:community',
   mapState: 'map:state',
   mapCheck: 'map:check',
   mapDownload: 'map:download',
@@ -172,21 +176,12 @@ export type VinheimDesktopApi = {
   game: { detect(): Promise<GameDetection>; install(): Promise<void>; launch(): Promise<LaunchResult> }
   settings: { get(): Promise<LauncherSettings>; save(settings: LauncherSettings): Promise<LauncherSettings> }
   logs: { export(): Promise<string | null> }
-  links: { open(url: string): Promise<void> }
+  // community : liens des boutons Discord et Aide (Aide = salon d'aide, sinon l'invitation Discord)
+  links: { open(url: string): Promise<void>; community(): Promise<{ discord: string; help: string }> }
   community: { feed(force?: boolean): Promise<CommunityFeed> }
   update: { state(): Promise<UpdateState>; install(): Promise<void>; onChange(listener: (state: UpdateState) => void): () => void }
   // Compte Steam ouvert sur ce PC (connexion obligatoire avec Discord) ; open = ouvre le client Steam
-  steam: { detect(): Promise<SteamAccount>; open(): Promise<void> }
+  // running = Steam ouvert et connecte sur ce PC (necessaire pour lancer nanos world)
+  steam: { detect(): Promise<SteamAccount>; open(): Promise<void>; running(): Promise<boolean> }
   map: { state(): Promise<MapState>; check(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; openFolder(): Promise<void>; onChange(listener: (state: MapState) => void): () => void }
-  // Compte Discord du joueur via le panel : les appels reseau et le jeton restent dans le processus principal
-  account: {
-    state(refresh?: boolean): Promise<AccountState>
-    loginStart(): Promise<LoginStartResult>
-    loginWait(): Promise<LoginResult>
-    loginCancel(): Promise<void>
-    logout(): Promise<AccountState>
-    application(): Promise<ApplicationLoadResult>
-    saveApplication(input: ApplicationSaveInput): Promise<ApplicationSaveResult>
-    report(input: ReportInput): Promise<ReportResult>
-  }
 }

@@ -38,7 +38,7 @@ describe('telechargement blinde de la map', () => {
       res.writeHead(206, { 'content-length': body.length - start, 'content-range': `bytes ${start}-${body.length - 1}/${body.length}` })
     } else res.writeHead(200, { 'content-length': body.length })
     let data = body.subarray(start)
-    if (behaviour.corruptOnce) { behaviour.corruptOnce = false; data = Buffer.from(data); data[data.length - 1] ^= 0xff }
+    if (behaviour.corruptOnce) { behaviour.corruptOnce = false; data = Buffer.from(data); data[data.length - 1] = (data[data.length - 1] ?? 0) ^ 0xff }
     let sent = 0
     for (let i = 0; i < data.length; i += behaviour.chunk) {
       if (res.destroyed) return

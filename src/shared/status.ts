@@ -1,0 +1,78 @@
+import type { GameDetection, MapState, ServerStatus } from './contracts'
+import { formatBytes, formatEta } from './map'
+
+// Ce qu'affiche le mini launcher, decide ici (fonction pure, testee) a partir de l'etat du jeu, de Steam,
+// de la map et du serveur. Trois etats : mise a jour, pret, probleme (cause exacte + solution en mots simples).
+
+export type ProblemCode = 'nogame' | 'steam' | 'server' | 'disk' | 'network' | 'manifest' | 'corrupt'
+// action du gros bouton en cas de probleme : retry = REESSAYER ; install = ouvre l'installation Steam ; steam = ouvre Steam
+export type ProblemAction = 'retry' | 'install' | 'steam'
+
+export type LauncherView =
+  | { phase: 'checking'; line: string }
+  | { phase: 'update'; line: string; percent: number | null; detail: string; paused: boolean; canPause: boolean }
+  | { phase: 'ready'; line: string }
+  | { phase: 'problem'; code: ProblemCode; title: string; solution: string; action: ProblemAction }
+
+export type ViewInput = {
+  game: GameDetection | null
+  map: MapState
+  // null = pas encore regarde
+  steamRunning: boolean | null
+  server: ServerStatus | null
+}
+
+const problem = (code: ProblemCode, title: string, solution: string, action: ProblemAction = 'retry'): LauncherView => ({ phase: 'problem', code, title, solution, action })
+
+export function gigabytes(bytes: number): string {
+  const go = Math.max(0.1, Math.ceil((bytes / 1024 ** 3) * 10) / 10)
+  return `${go.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`
+}
+
+export function computeView({ game, map, steamRunning, server }: ViewInput): LauncherView {
+  if (game && !game.installed) return problem('nogame', 'nanos world Playtest n’est pas installé', 'Installe nanos world Playtest sur Steam, puis Réessayer.', 'install')
+
+  switch (map.status) {
+    case 'checking': return { phase: 'checking', line: 'Vérification de la carte…' }
+    case 'missing':
+    case 'outdated':
+      return { phase: 'update', line: map.status === 'missing' ? 'Préparation du téléchargement de la carte…' : 'Nouvelle version de la carte…', percent: 0, detail: formatBytes(map.downloadBytes), paused: false, canPause: false }
+    case 'downloading':
+    case 'paused': {
+      const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
+      const sizes = `${formatBytes(map.doneBytes)} / ${formatBytes(map.totalBytes)}`
+      if (map.status === 'paused') return { phase: 'update', line: 'Téléchargement en pause', percent, detail: sizes, paused: true, canPause: true }
+      if (map.retryInSeconds) return { phase: 'update', line: `Connexion coupée, nouvel essai dans ${map.retryInSeconds} s`, percent, detail: sizes, paused: false, canPause: true }
+      const left = map.bytesPerSecond > 0 ? formatEta((map.totalBytes - map.doneBytes) / map.bytesPerSecond) : ''
+      const speed = map.bytesPerSecond > 0 ? ` · ${formatBytes(map.bytesPerSecond)}/s` : ''
+      return { phase: 'update', line: `Mise à jour de la carte ${map.version}`, percent, detail: `${sizes}${speed}${left ? ` · ${left} restantes` : ''}`, paused: false, canPause: true }
+    }
+    case 'verifying': return { phase: 'update', line: 'Installation de la nouvelle carte…', percent: 100, detail: 'Vérification terminée', paused: false, canPause: false }
+    case 'error':
+      switch (map.reason) {
+        case 'nogame': return problem('nogame', 'nanos world Playtest n’est pas installé', 'Installe nanos world Playtest sur Steam, puis Réessayer.', 'install')
+        case 'disk': return problem('disk', 'Disque plein', `Libère ${gigabytes(map.needBytes ?? 0)} sur le disque de nanos world, puis Réessayer.`)
+        case 'manifest': return problem('manifest', 'Serveur de la carte indisponible', 'Réessaie dans quelques minutes.')
+        case 'corrupt': return problem('corrupt', 'Un fichier de la carte arrive abîmé', 'Réessaie plus tard. Si ça continue, demande de l’aide sur Discord.')
+        default: return problem('network', 'Connexion coupée', 'Vérifie ta connexion internet. Le téléchargement reprendra où il en était.')
+      }
+    case 'disabled':
+    case 'ready':
+      break
+  }
+
+  if (steamRunning === false) return problem('steam', 'Steam est fermé', 'Ouvre Steam, puis Réessayer.', 'steam')
+  if (server && !server.online) return problem('server', 'Le serveur ne répond pas', 'Le serveur redémarre, réessaie dans quelques minutes.')
+  return { phase: 'ready', line: 'Prêt à jouer' }
+}
+
+// Pied de fenetre : serveur et version de la carte
+export function serverLine(server: ServerStatus | null): string {
+  if (!server) return 'Serveur…'
+  return server.online ? `Serveur en ligne · ${server.players} / ${server.maxPlayers || 64}` : 'Serveur hors ligne'
+}
+
+export function mapLine(map: MapState): string {
+  if ('version' in map && map.version) return `Carte v${map.version}`
+  return ''
+}

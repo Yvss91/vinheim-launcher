@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { IPC, type ApplicationSaveInput, type LauncherSettings, type MapState, type ReportInput, type UpdateState, type VinheimDesktopApi } from '../shared/contracts'
+import { IPC, type LauncherSettings, type MapState, type UpdateState, type VinheimDesktopApi } from '../shared/contracts'
 
 const api: VinheimDesktopApi = {
   window: {
@@ -19,7 +19,7 @@ const api: VinheimDesktopApi = {
     save: (settings: LauncherSettings) => ipcRenderer.invoke(IPC.settingsSave, settings)
   },
   logs: { export: () => ipcRenderer.invoke(IPC.logsExport) },
-  links: { open: url => ipcRenderer.invoke(IPC.openExternal, url) },
+  links: { open: url => ipcRenderer.invoke(IPC.openExternal, url), community: () => ipcRenderer.invoke(IPC.linksCommunity) },
   community: { feed: force => ipcRenderer.invoke(IPC.communityFeed, force === true) },
   update: {
     state: () => ipcRenderer.invoke(IPC.updateState),
@@ -30,7 +30,7 @@ const api: VinheimDesktopApi = {
       return () => { ipcRenderer.removeListener(IPC.updateChanged, handler) }
     }
   },
-  steam: { detect: () => ipcRenderer.invoke(IPC.steamDetect), open: () => ipcRenderer.invoke(IPC.steamOpen) },
+  steam: { detect: () => ipcRenderer.invoke(IPC.steamDetect), open: () => ipcRenderer.invoke(IPC.steamOpen), running: () => ipcRenderer.invoke(IPC.steamRunning) },
   map: {
     state: () => ipcRenderer.invoke(IPC.mapState),
     check: () => ipcRenderer.invoke(IPC.mapCheck),
@@ -42,16 +42,6 @@ const api: VinheimDesktopApi = {
       ipcRenderer.on(IPC.mapChanged, handler)
       return () => { ipcRenderer.removeListener(IPC.mapChanged, handler) }
     }
-  },
-  account: {
-    state: refresh => ipcRenderer.invoke(IPC.accountState, refresh === true),
-    loginStart: () => ipcRenderer.invoke(IPC.accountLoginStart),
-    loginWait: () => ipcRenderer.invoke(IPC.accountLoginWait),
-    loginCancel: () => ipcRenderer.invoke(IPC.accountLoginCancel),
-    logout: () => ipcRenderer.invoke(IPC.accountLogout),
-    application: () => ipcRenderer.invoke(IPC.accountApplication),
-    saveApplication: (input: ApplicationSaveInput) => ipcRenderer.invoke(IPC.accountApplicationSave, input),
-    report: (input: ReportInput) => ipcRenderer.invoke(IPC.accountReport, input)
   }
 }
 

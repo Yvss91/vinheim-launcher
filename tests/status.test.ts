@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest'
+import type { MapState } from '../src/shared/contracts'
+import { computeView, gigabytes, mapLine, serverLine, type ViewInput } from '../src/shared/status'
+
+const ready: MapState = { status: 'ready', version: '3', name: 'V', folder: 'D:' }
+const base: ViewInput = { game: { steamFound: true, installed: true, appId: '2189700' }, map: ready, steamRunning: true, server: { online: true, players: 12, maxPlayers: 64, latency: 30 } }
+const view = (over: Partial<ViewInput>) => computeView({ ...base, ...over })
+
+describe('mini launcher : etat affiche', () => {
+  it('tout va bien : Pret', () => {
+    expect(view({})).toEqual({ phase: 'ready', line: 'Prêt à jouer' })
+    expect(view({ map: { status: 'disabled' } }).phase).toBe('ready')
+  })
+
+  it('mise a jour : progression, vitesse, temps restant, pause', () => {
+    const v = view({ map: { status: 'downloading', version: '4', name: 'V', doneBytes: 512 * 1024 ** 2, totalBytes: 2 * 1024 ** 3, bytesPerSecond: 10 * 1024 ** 2, folder: 'D:' } })
+    expect(v.phase).toBe('update')
+    if (v.phase !== 'update') return
+    expect(v.percent).toBe(25)
+    expect(v.detail).toContain('Mo/s')
+    expect(v.detail).toContain('restantes')
+    expect(v.canPause).toBe(true)
+    const p = view({ map: { status: 'paused', version: '4', name: 'V', doneBytes: 1, totalBytes: 4, bytesPerSecond: 0, folder: 'D:' } })
+    expect(p.phase === 'update' && p.paused).toBe(true)
+    const r = view({ map: { status: 'downloading', version: '4', name: 'V', doneBytes: 1, totalBytes: 4, bytesPerSecond: 0, folder: 'D:', retryInSeconds: 8 } })
+    expect(r.phase === 'update' && r.line).toBe('Connexion coupée, nouvel essai dans 8 s')
+    expect(view({ map: { status: 'verifying', version: '4', name: 'V', folder: 'D:' } }).phase).toBe('update')
+  })
+
+  it('la mise a jour passe avant Steam et le serveur (JOUER grise tant que la carte n est pas verifiee)', () => {
+    expect(view({ steamRunning: false, map: { status: 'missing', version: '1', name: 'V', installed: null, downloadBytes: 10, files: 1, folder: 'D:' } }).phase).toBe('update')
+  })
+
+  it('problemes : cause exacte et solution simple', () => {
+    const nogame = view({ game: { steamFound: true, installed: false } })
+    expect(nogame).toMatchObject({ phase: 'problem', code: 'nogame', action: 'install' })
+    expect(view({ steamRunning: false })).toMatchObject({ code: 'steam', solution: 'Ouvre Steam, puis Réessayer.', action: 'steam' })
+    expect(view({ server: { online: false, players: 0, maxPlayers: 0, latency: 0 } })).toMatchObject({ code: 'server', solution: 'Le serveur redémarre, réessaie dans quelques minutes.' })
+    const disk = view({ map: { status: 'error', reason: 'disk', needBytes: 3.2 * 1024 ** 3, message: '', folder: 'D:' } })
+    expect(disk).toMatchObject({ code: 'disk' })
+    expect(disk.phase === 'problem' && disk.solution).toContain('Libère 3,2 Go')
+    expect(view({ map: { status: 'error', reason: 'network', message: '', folder: 'D:' } })).toMatchObject({ code: 'network', title: 'Connexion coupée' })
+    expect(view({ map: { status: 'error', message: '', folder: 'D:' } })).toMatchObject({ code: 'network' })
+    expect(view({ map: { status: 'error', reason: 'manifest', message: '', folder: 'D:' } })).toMatchObject({ code: 'manifest' })
+    expect(view({ map: { status: 'error', reason: 'corrupt', message: '', folder: 'D:' } })).toMatchObject({ code: 'corrupt' })
+  })
+
+  it('pied de fenetre et arrondis', () => {
+    expect(serverLine(base.server)).toBe('Serveur en ligne · 12 / 64')
+    expect(serverLine({ online: false, players: 0, maxPlayers: 0, latency: 0 })).toBe('Serveur hors ligne')
+    expect(mapLine(ready)).toBe('Carte v3')
+    expect(gigabytes(1)).toBe('0,1 Go')
+  })
+})
