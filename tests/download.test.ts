@@ -105,6 +105,37 @@ describe('telechargement blinde de la map', () => {
     expect(served).toBeGreaterThan(0)
   })
 
+  it('beaucoup de petits fichiers : plusieurs a la fois (debit), pause et reprise sans rien perdre', async () => {
+    await setup()
+    const entries: Record<string, Buffer> = {}
+    for (let i = 0; i < 60; i++) entries[`dossier/p${i}.uasset`] = big(String.fromCharCode(97 + (i % 26)), 3000 + i)
+    publish('1', entries)
+    behaviour = { chunk: 1024, delayMs: 15 }
+    let open = 0, peak = 0
+    const counting = server.listeners('request')[0] as (req: IncomingMessage, res: ServerResponse) => void
+    server.removeAllListeners('request')
+    server.on('request', (req: IncomingMessage, res: ServerResponse) => {
+      if (req.url !== '/manifest.json') { open++; peak = Math.max(peak, open); res.once('close', () => { open-- }) }
+      counting(req, res)
+    })
+    try {
+      const states: MapState[] = []
+      const map = service(states)
+      await map.check()
+      const first = map.download()
+      await until(() => requests.length >= 20)
+      map.pause()
+      expect((await first).status).toBe('paused')
+      expect(peak).toBeGreaterThan(1)
+      behaviour = { chunk: 64 * 1024, delayMs: 0 }
+      expect((await map.download()).status).toBe('ready')
+      for (const [name, data] of Object.entries(entries)) expect(sha(await readFile(installed(name)))).toBe(sha(data))
+    } finally {
+      server.removeAllListeners('request')
+      server.on('request', counting)
+    }
+  })
+
   it('reprise apres redemarrage du launcher (nouvelle instance) au meme octet', async () => {
     await setup()
     const data = big('b', 1024 * 1024)

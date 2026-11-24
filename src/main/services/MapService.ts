@@ -40,6 +40,8 @@ const PROGRESS_EVERY_MS = 250
 const SPEED_WINDOW_MS = 5_000
 const DISK_MARGIN = 256 * 1024 * 1024
 const STAGING = '.vinheim-maj'
+const DOWNLOAD_CONCURRENCY = 16
+const STAGING_SAVE_MS = 2_000
 const DEFAULT_RETRY: RetryOptions = { attempts: 8, baseDelayMs: 2_000, maxDelayMs: 60_000, stallMs: 30_000, corruptAttempts: 3 }
 
 class CorruptError extends Error {}
@@ -245,18 +247,45 @@ export class MapService {
       if (free !== null && free < remaining + DISK_MARGIN) throw new DiskFullError(remaining + DISK_MARGIN - free)
 
       progress(true)
+      // Garde-fou en plus de safeRelativePath : jamais hors de <nanos world>/Assets
       for (const file of plan.files) {
         const target = path.join(folder, ...file.path.split('/'))
-        // Garde-fou en plus de safeRelativePath : jamais hors de <nanos world>/Assets
         if (!target.startsWith(path.join(folder, 'Assets') + path.sep)) throw new GiveUpError('manifest', `Chemin refusé : ${file.path}`)
-        if (isStaged(file)) continue
-        const destination = stagedPath(file)
-        await mkdir(path.dirname(destination), { recursive: true })
-        await this.fetchWithRetry(file, destination, controller.signal, bytes => { done += bytes; progress() }, seconds => { retryIn = seconds; progress(true) }, lost => { done -= lost })
-        retryIn = undefined
-        stage.files[file.path] = { size: file.size, sha256: file.sha256 }
-        await writeJson(stagingFile, stage)
       }
+      // Plusieurs fichiers a la fois : la carte compte des milliers de petits fichiers, un par un chaque requete
+      // coute un aller-retour reseau et le debit s'effondre. Le premier echec arrete les autres connexions.
+      const todo = plan.files.filter(file => !isStaged(file))
+      const workers = new AbortController()
+      const onPause = (): void => workers.abort()
+      controller.signal.addEventListener('abort', onPause, { once: true })
+      let failure: unknown = null
+      let saved = Date.now()
+      let next = 0
+      try {
+        await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, todo.length) }, async () => {
+          while (next < todo.length && !workers.signal.aborted) {
+            const file = todo[next++]!
+            const destination = stagedPath(file)
+            try {
+              await mkdir(path.dirname(destination), { recursive: true })
+              await this.fetchWithRetry(file, destination, workers.signal, bytes => { done += bytes; progress() }, seconds => { retryIn = seconds; progress(true) }, lost => { done -= lost })
+            } catch (error) {
+              if (!failure) failure = error
+              workers.abort()
+              return
+            }
+            retryIn = undefined
+            stage.files[file.path] = { size: file.size, sha256: file.sha256 }
+            // etat du transit ecrit par paquets (pas a chaque petit fichier) : une coupure ne perd que quelques secondes
+            if (Date.now() - saved >= STAGING_SAVE_MS) { saved = Date.now(); await writeJson(stagingFile, stage) }
+          }
+        }))
+      } finally {
+        controller.signal.removeEventListener('abort', onPause)
+        await writeJson(stagingFile, stage).catch(() => undefined)
+      }
+      if (failure) throw failure
+      if (controller.signal.aborted) throw new Error('pause')
 
       // Tout est la et verifie : bascule de l'ancienne carte vers la nouvelle
       this.set({ status: 'verifying', ...base })
