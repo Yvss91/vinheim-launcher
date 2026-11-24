@@ -1,10 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { version as launcherVersion } from '../../package.json'
 
 import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type ResolvedServer, type ServerStatus } from '../shared/contracts'
-import { isAllowedExternalUrl, launcherSettingsSchema, resolveGameServer } from '../shared/validation'
+import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
 import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
 import { LauncherUpdateService } from './services/LauncherUpdateService'
@@ -120,11 +119,8 @@ async function communityLinks(): Promise<{ discord: string; help: string; site: 
 
 function registerIpc(): void {
   ipcMain.handle(IPC.windowMinimize, () => mainWindow?.minimize())
-  ipcMain.handle(IPC.windowToggleMaximize, () => undefined)
   ipcMain.handle(IPC.windowClose, () => mainWindow?.close())
-  ipcMain.handle(IPC.appInfo, () => ({ version: app.isPackaged ? app.getVersion() : launcherVersion, platform: process.platform }))
   ipcMain.handle(IPC.serverStatus, () => queryStatus())
-  ipcMain.handle(IPC.serverAddress, () => currentServer())
   ipcMain.handle(IPC.gameDetect, () => preview ? PREVIEW_GAME : gameLauncher.detect())
   ipcMain.handle(IPC.gameInstall, () => gameLauncher.install())
   ipcMain.handle(IPC.gameLaunch, async () => {
@@ -141,9 +137,6 @@ function registerIpc(): void {
     if (result.success && prefs.closeOnLaunch) setTimeout(() => app.quit(), 1_500)
     return result
   })
-  ipcMain.handle(IPC.settingsGet, () => settings.get())
-  ipcMain.handle(IPC.settingsSave, (_event, raw) => settings.save(launcherSettingsSchema.parse(raw)))
-  ipcMain.handle(IPC.logsExport, async () => { const result = await dialog.showSaveDialog({ defaultPath: 'vinheim-launcher.log' }); if (result.canceled || !result.filePath) return null; const { copyFile } = await import('node:fs/promises'); await copyFile(logger.getPath(), result.filePath).catch(() => writeFile(result.filePath!, 'Aucun log disponible.\n', 'utf8')); return result.filePath })
   ipcMain.handle(IPC.openExternal, (_event, raw: unknown) => {
     if (typeof raw !== 'string' || !allowedLink(raw)) throw new Error('Lien refusé.')
     return shell.openExternal(raw)
@@ -151,12 +144,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.linksCommunity, () => communityLinks())
   ipcMain.handle(IPC.updateState, () => updater.current())
   ipcMain.handle(IPC.updateInstall, () => updater.install())
-  ipcMain.handle(IPC.communityFeed, (_event, force: unknown) => community.feed(force === true))
-  ipcMain.handle(IPC.steamDetect, () => detectSteamAccount())
   ipcMain.handle(IPC.steamOpen, () => shell.openExternal('steam://open/main'))
   ipcMain.handle(IPC.steamRunning, () => steamRunning())
   ipcMain.handle(IPC.mapState, () => PREVIEW_MAP[preview] ?? map.current())
-  ipcMain.handle(IPC.mapCheck, () => PREVIEW_MAP[preview] ?? map.check())
   ipcMain.handle(IPC.mapDownload, () => {
     if (PREVIEW_MAP[preview]) return PREVIEW_MAP[preview]
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
@@ -170,7 +160,6 @@ function registerIpc(): void {
     if (state.status === 'missing' || state.status === 'outdated') void map.download()
     return state
   })
-  ipcMain.handle(IPC.mapOpenFolder, async () => { const folder = map.folder(); if (folder) await shell.openPath(path.join(folder, 'Assets')) })
 }
 
 // Au demarrage : la carte se met a jour toute seule (premiere installation comprise), JOUER reste grise jusque-la

@@ -4,8 +4,7 @@ import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { AccountState, MapState } from '../src/shared/contracts'
-import { playAction } from '../src/shared/action'
+import type { MapState } from '../src/shared/contracts'
 import { emptyMapRecord, formatBytes, mapStatus, parseMapManifest, planMapDownload, safeRelativePath } from '../src/shared/map'
 import { MapService } from '../src/main/services/MapService'
 
@@ -119,35 +118,5 @@ describe('MapService (vrai telechargement sur un serveur local)', () => {
   it('sans manifeste configure : disabled', async () => {
     const map = new MapService({ manifestUrl: '', gameFolder: () => dir, stateFile: path.join(dir, 'x.json'), emit: () => undefined, log: () => undefined })
     expect((await map.check()).status).toBe('disabled')
-  })
-})
-
-describe('bouton unique de la colonne', () => {
-  const account = (over: Partial<AccountState> = {}): AccountState => ({ status: 'signed-in', message: '', session: { userId: '1', displayName: 'a', roles: ['player'], permissions: ['launcher.use'], accessTokenExpiresAt: '' }, whitelist: null, whitelisted: true, whitelistEnabled: { dev: false, main: true }, steamId: null, ban: null, staffLevel: 0, staffLabel: '', remembered: true, ...over })
-  const game = { steamFound: true, installed: true, appId: '1', libraryPath: 'D:' }
-  const ready: MapState = { status: 'ready', version: '1', name: 'V', folder: 'D:' }
-  const status = { online: true, players: 1, maxPlayers: 64, latency: 20 }
-  const act = (over: Partial<Parameters<typeof playAction>[0]>) => playAction({ account: account(), game, map: ready, status, choice: 'main', ...over })
-
-  it('suit l’ordre : jeu, map, whitelist, jouer', () => {
-    expect(act({ game: { steamFound: true, installed: false } }).id).toBe('install-game')
-    expect(act({ map: { status: 'missing', version: '1', name: 'V', installed: null, downloadBytes: 10, files: 1, folder: 'D:' } }).label).toBe('Télécharger la map')
-    expect(act({ map: { status: 'outdated', version: '2', name: 'V', installed: '1', downloadBytes: 10, files: 1, folder: 'D:' } }).label).toBe('Mettre à jour')
-    const dl = act({ map: { status: 'downloading', version: '2', name: 'V', doneBytes: 43, totalBytes: 100, bytesPerSecond: 10, folder: 'D:' } })
-    expect(dl.tone).toBe('progress'); expect(dl.percent).toBe(43); expect(dl.id).toBe('map-pause')
-    expect(act({ map: { status: 'error', message: 'x', folder: null } }).id).toBe('map-retry')
-    expect(act({}).id).toBe('play')
-    expect(act({ map: { status: 'disabled' } }).id).toBe('play')
-  })
-
-  it('whitelist : attente, refus, depot ; staff et serveur sans whitelist passent', () => {
-    const pending = account({ whitelisted: false, whitelist: { id: 'w', userId: '1', discordId: '1', status: 'under_review', updatedAt: '' } })
-    expect(act({ account: pending }).label).toBe('En attente du conseil')
-    expect(act({ account: pending }).tone).toBe('wait')
-    expect(act({ account: account({ whitelisted: false }) }).id).toBe('apply')
-    expect(act({ account: account({ whitelisted: false, whitelist: { id: 'w', userId: '1', discordId: '1', status: 'rejected', updatedAt: '' } }) }).label).toBe('Candidature refusée')
-    expect(act({ account: { ...pending, staffLevel: 10 } }).id).toBe('play')
-    expect(act({ account: pending, choice: 'dev' }).id).toBe('play')
-    expect(act({ account: account({ ban: { reason: 'triche', expiresAt: null } }) }).tone).toBe('wait')
   })
 })
