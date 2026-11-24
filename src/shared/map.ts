@@ -6,6 +6,8 @@ import type { MapManifest, MapManifestFile } from './contracts'
 // Seuls les chemins sous Assets/ sont acceptes : un manifeste pirate ne peut rien ecrire ailleurs.
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/i).transform(value => value.toLowerCase())
+// https partout ; http seulement vers ce PC (faux manifeste de test, serveur local de dev)
+const fileUrl = z.string().regex(/^(https:\/\/\S+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/\S*)$/)
 
 export function safeRelativePath(raw: string): string | null {
   const value = raw.replace(/\\/g, '/').replace(/^\.\//, '')
@@ -20,14 +22,14 @@ const fileSchema = z.object({
   path: z.string().min(1).max(400),
   size: z.number().int().nonnegative(),
   sha256,
-  url: z.string().regex(/^https:\/\/\S+$/).optional()
+  url: fileUrl.optional()
 })
 
 export const mapManifestSchema = z.object({
   version: z.string().trim().min(1).max(40),
   name: z.string().trim().max(60).catch('Vinheim'),
   // URL de base : chaque fichier sans url propre est servi a baseUrl + path
-  baseUrl: z.string().regex(/^https:\/\/\S+$/).optional(),
+  baseUrl: fileUrl.optional(),
   files: z.array(fileSchema).max(20_000)
 })
 
@@ -51,21 +53,25 @@ export function parseMapManifest(raw: unknown): { ok: true; manifest: MapManifes
 }
 
 // Ce que le launcher sait deja avoir pose sur le disque (map-state.json)
-export type LocalMapRecord = { version: string | null; files: Record<string, { size: number; sha256: string }> }
+// mtime = date du fichier quand le launcher l'a pose : si elle change, le fichier a ete touche -> retelecharge
+export type LocalMapRecord = { version: string | null; files: Record<string, { size: number; sha256: string; mtime?: number }> }
 export const emptyMapRecord = (): LocalMapRecord => ({ version: null, files: {} })
 
 export const localMapRecordSchema = z.object({
   version: z.string().nullable().catch(null),
-  files: z.record(z.string(), z.object({ size: z.number(), sha256: z.string() })).catch({})
+  files: z.record(z.string(), z.object({ size: z.number(), sha256: z.string(), mtime: z.number().optional() })).catch({})
 }).catch(emptyMapRecord())
 
 // Fichiers a (re)telecharger : absents, modifies dans le manifeste, ou dont la taille sur disque ne colle plus.
-// sizeOnDisk(path) = taille du fichier, null s'il n'existe pas.
-export function planMapDownload(manifest: MapManifest, local: LocalMapRecord, sizeOnDisk: (path: string) => number | null): { files: MapManifestFile[]; bytes: number } {
+// sizeOnDisk(path) = taille du fichier, null s'il n'existe pas ; mtimeOnDisk(path) = sa date (facultatif).
+export function planMapDownload(manifest: MapManifest, local: LocalMapRecord, sizeOnDisk: (path: string) => number | null, mtimeOnDisk?: (path: string) => number | null): { files: MapManifestFile[]; bytes: number } {
   const files = manifest.files.filter(file => {
     const known = local.files[file.path]
     if (!known || known.sha256 !== file.sha256 || known.size !== file.size) return true
-    return sizeOnDisk(file.path) !== file.size
+    if (sizeOnDisk(file.path) !== file.size) return true
+    // fichier modifie depuis que le launcher l'a pose et verifie (antivirus, copie a la main, disque abime...)
+    if (known.mtime !== undefined && mtimeOnDisk) { const m = mtimeOnDisk(file.path); if (m !== null && Math.abs(m - known.mtime) > 2000) return true }
+    return false
   })
   return { files, bytes: files.reduce((sum, file) => sum + file.size, 0) }
 }

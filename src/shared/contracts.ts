@@ -78,12 +78,18 @@ export type UpdateState =
 export type MapManifestFile = { path: string; size: number; sha256: string; url: string }
 export type MapManifest = { version: string; name: string; files: MapManifestFile[] }
 // disabled = aucun manifeste configure (le bouton passe directement a Jouer)
+// Cause d'un echec de la map, pour dire au joueur quoi faire (network = connexion, disk = disque plein, nogame =
+// nanos absent, manifest = serveur de la map, corrupt = fichier abime plusieurs fois de suite)
+export type MapProblem = 'network' | 'disk' | 'nogame' | 'manifest' | 'corrupt'
 export type MapState =
   | { status: 'disabled' | 'checking' }
   | { status: 'ready'; version: string; name: string; folder: string }
   | { status: 'missing' | 'outdated'; version: string; name: string; installed: string | null; downloadBytes: number; files: number; folder: string }
-  | { status: 'downloading' | 'paused'; version: string; name: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; folder: string }
-  | { status: 'error'; message: string; folder: string | null }
+  // retryInSeconds : coupure reseau, nouvel essai automatique dans N s (le telechargement reprend ou il en etait)
+  | { status: 'downloading' | 'paused'; version: string; name: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; folder: string; retryInSeconds?: number }
+  // verifying : tout est telecharge et verifie, la nouvelle carte remplace l'ancienne (quelques secondes)
+  | { status: 'verifying'; version: string; name: string; folder: string }
+  | { status: 'error'; message: string; folder: string | null; reason?: MapProblem; needBytes?: number }
 
 export type ManifestFile = { path: string; size: number; sha256: string; downloadUrl: string }
 export type UpdateManifest = { version: string; channel: UpdateChannel; files: ManifestFile[]; size: number; signature: string }

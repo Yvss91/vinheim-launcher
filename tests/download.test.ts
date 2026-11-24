@@ -1,0 +1,226 @@
+import { createHash } from 'node:crypto'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import type { MapState } from '../src/shared/contracts'
+import { MapService } from '../src/main/services/MapService'
+
+// Garde-fous du telechargement de la map, contre un vrai serveur HTTP local qui sait servir par morceaux,
+// couper la connexion, se figer, envoyer un fichier abime ou ignorer la reprise (Range).
+const sha = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex')
+const big = (seed: string, size: number): Buffer => Buffer.alloc(size, seed)
+
+type Behaviour = { chunk: number; delayMs: number; cutAfter?: number; corruptOnce?: boolean; ignoreRange?: boolean; hangOnce?: boolean }
+
+describe('telechargement blinde de la map', () => {
+  let server: Server
+  let base = ''
+  let dir = ''
+  const files = new Map<string, Buffer>()
+  let manifest: unknown = null
+  let behaviour: Behaviour = { chunk: 64 * 1024, delayMs: 0 }
+  const requests: Array<{ url: string; range: string | undefined }> = []
+  let served = 0
+
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (req.url === '/manifest.json') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(manifest)); return }
+    const body = files.get(req.url ?? '')
+    if (!body) { res.statusCode = 404; res.end(); return }
+    requests.push({ url: req.url ?? '', range: req.headers.range })
+    if (behaviour.hangOnce) { behaviour.hangOnce = false; res.writeHead(200, { 'content-length': body.length }); res.flushHeaders(); return }
+    let start = 0
+    const range = /^bytes=(\d+)-$/.exec(req.headers.range ?? '')
+    if (range && !behaviour.ignoreRange) {
+      start = Number(range[1])
+      res.writeHead(206, { 'content-length': body.length - start, 'content-range': `bytes ${start}-${body.length - 1}/${body.length}` })
+    } else res.writeHead(200, { 'content-length': body.length })
+    let data = body.subarray(start)
+    if (behaviour.corruptOnce) { behaviour.corruptOnce = false; data = Buffer.from(data); data[data.length - 1] ^= 0xff }
+    let sent = 0
+    for (let i = 0; i < data.length; i += behaviour.chunk) {
+      if (res.destroyed) return
+      if (behaviour.cutAfter !== undefined && sent >= behaviour.cutAfter) { behaviour.cutAfter = undefined; res.destroy(); return }
+      const piece = data.subarray(i, i + behaviour.chunk)
+      res.write(piece); sent += piece.length; served += piece.length
+      if (behaviour.delayMs) await new Promise(resolve => setTimeout(resolve, behaviour.delayMs))
+    }
+    res.end()
+  }
+
+  beforeAll(async () => {
+    server = createServer((req, res) => { void handle(req, res) })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+    const address = server.address()
+    base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
+  })
+  afterAll(() => { server.closeAllConnections(); server.close() })
+  afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }) })
+
+  const setup = async (): Promise<void> => {
+    dir = await mkdtemp(path.join(tmpdir(), 'vinheim-dl-'))
+    await mkdir(path.join(dir, 'game'))
+    requests.length = 0; served = 0
+    behaviour = { chunk: 64 * 1024, delayMs: 0 }
+  }
+  const publish = (version: string, entries: Record<string, Buffer>): void => {
+    for (const [name, data] of Object.entries(entries)) files.set(`/${version}/${name}`, data)
+    manifest = { version, name: 'VinlandHiver', files: Object.entries(entries).map(([name, data]) => ({ path: `Assets/vinheim/${name}`, size: data.length, sha256: sha(data), url: `${base}/${version}/${name}` })) }
+  }
+  const service = (states: MapState[] = [], over: Partial<ConstructorParameters<typeof MapService>[0]> = {}): MapService => new MapService({
+    manifestUrl: `${base}/manifest.json`, gameFolder: () => path.join(dir, 'game'), stateFile: path.join(dir, 'map-state.json'),
+    emit: state => states.push(state), log: () => undefined,
+    retry: { attempts: 5, baseDelayMs: 20, maxDelayMs: 50, stallMs: 300, corruptAttempts: 3 }, freeSpace: async () => null, ...over
+  })
+  const installed = (name: string): string => path.join(dir, 'game', 'Assets', 'vinheim', name)
+  const staged = (name: string): string => path.join(dir, 'game', '.vinheim-maj', 'Assets', 'vinheim', `${name}.part`)
+  const until = async (test: () => boolean, ms = 3000): Promise<void> => {
+    const end = Date.now() + ms
+    while (!test()) { if (Date.now() > end) throw new Error('delai depasse'); await new Promise(resolve => setTimeout(resolve, 5)) }
+  }
+
+  it('pause puis reprise : repart du meme octet (Range), sans retelecharger le debut', async () => {
+    await setup()
+    const data = big('a', 2 * 1024 * 1024)
+    publish('1', { 'a.pak': data })
+    behaviour = { chunk: 32 * 1024, delayMs: 5 }
+    const states: MapState[] = []
+    const map = service(states)
+    await map.check()
+    const first = map.download()
+    await until(() => states.some(s => s.status === 'downloading' && s.doneBytes > 300 * 1024))
+    map.pause()
+    expect((await first).status).toBe('paused')
+    expect(existsSync(staged('a.pak'))).toBe(true)
+    expect(existsSync(installed('a.pak'))).toBe(false)
+    behaviour = { chunk: 256 * 1024, delayMs: 0 }
+    expect((await map.download()).status).toBe('ready')
+    expect(sha(await readFile(installed('a.pak')))).toBe(sha(data))
+    // la reprise demande la suite a partir de ce qui etait deja recu (au moins les 300 Ko d'avant la pause)
+    const resumedAt = Number(/^bytes=(\d+)-$/.exec(requests.at(-1)?.range ?? '')?.[1] ?? -1)
+    expect(resumedAt).toBeGreaterThanOrEqual(300 * 1024)
+    expect(served).toBeGreaterThan(0)
+  })
+
+  it('reprise apres redemarrage du launcher (nouvelle instance) au meme octet', async () => {
+    await setup()
+    const data = big('b', 1024 * 1024)
+    publish('1', { 'b.pak': data })
+    behaviour = { chunk: 32 * 1024, delayMs: 5 }
+    const states: MapState[] = []
+    const before = service(states)
+    await before.check()
+    const run = before.download()
+    await until(() => states.some(s => s.status === 'downloading' && s.doneBytes > 200 * 1024))
+    before.pause(); await run
+    behaviour = { chunk: 256 * 1024, delayMs: 0 }
+    const after = service()
+    const check = await after.check()
+    expect(check.status).toBe('missing')
+    expect((await after.download()).status).toBe('ready')
+    expect(sha(await readFile(installed('b.pak')))).toBe(sha(data))
+    expect(requests.at(-1)?.range).toBeDefined()
+  })
+
+  it('coupure reseau en plein fichier : nouvel essai automatique qui reprend ou il en etait', async () => {
+    await setup()
+    const data = big('c', 1024 * 1024)
+    publish('1', { 'c.pak': data })
+    behaviour = { chunk: 64 * 1024, delayMs: 10, cutAfter: 400 * 1024 }
+    const states: MapState[] = []
+    expect((await service(states).download()).status).toBe('ready')
+    expect(sha(await readFile(installed('c.pak')))).toBe(sha(data))
+    expect(requests.length).toBe(2)
+    expect(requests[1]?.range).toMatch(/^bytes=\d+-$/)
+    expect(states.some(s => s.status === 'downloading' && (s.retryInSeconds ?? 0) > 0)).toBe(true)
+  })
+
+  it('serveur qui ignore la reprise : retelecharge le fichier entier, toujours juste', async () => {
+    await setup()
+    const data = big('d', 512 * 1024)
+    publish('1', { 'd.pak': data })
+    behaviour = { chunk: 64 * 1024, delayMs: 0, cutAfter: 200 * 1024, ignoreRange: true }
+    const states: MapState[] = []
+    expect((await service(states).download()).status).toBe('ready')
+    expect(sha(await readFile(installed('d.pak')))).toBe(sha(data))
+    const last = states.filter(s => s.status === 'downloading').at(-1)
+    expect(last?.status === 'downloading' && last.doneBytes).toBeLessThanOrEqual(data.length)
+  })
+
+  it('fichier abime : detecte par le sha256, efface et retelecharge tout seul', async () => {
+    await setup()
+    const data = big('e', 300 * 1024)
+    publish('1', { 'e.pak': data })
+    behaviour = { chunk: 64 * 1024, delayMs: 0, corruptOnce: true }
+    expect((await service().download()).status).toBe('ready')
+    expect(sha(await readFile(installed('e.pak')))).toBe(sha(data))
+    expect(requests.length).toBe(2)
+  })
+
+  it('connexion figee (plus aucun octet) : abandon de l essai et reprise automatique', async () => {
+    await setup()
+    const data = big('f', 200 * 1024)
+    publish('1', { 'f.pak': data })
+    behaviour = { chunk: 64 * 1024, delayMs: 0, hangOnce: true }
+    expect((await service().download()).status).toBe('ready')
+    expect(sha(await readFile(installed('f.pak')))).toBe(sha(data))
+  })
+
+  it('l ancienne carte reste en place et jouable jusqu a ce que la nouvelle soit complete et verifiee', async () => {
+    await setup()
+    const v1 = big('1', 256 * 1024)
+    publish('1', { 'carte.pak': v1, 'fixe.pak': big('x', 1000) })
+    const map = service()
+    expect((await map.download()).status).toBe('ready')
+    const v2 = big('2', 2 * 1024 * 1024)
+    publish('2', { 'carte.pak': v2, 'fixe.pak': big('x', 1000) })
+    behaviour = { chunk: 32 * 1024, delayMs: 5 }
+    const states: MapState[] = []
+    const next = service(states)
+    const check = await next.check()
+    expect(check.status === 'outdated' && check.files).toBe(1)
+    const run = next.download()
+    await until(() => states.some(s => s.status === 'downloading' && s.doneBytes > 300 * 1024))
+    next.pause(); await run
+    // en pleine mise a jour : toujours l'ancienne carte, intacte
+    expect(sha(await readFile(installed('carte.pak')))).toBe(sha(v1))
+    behaviour = { chunk: 256 * 1024, delayMs: 0 }
+    expect((await next.download()).status).toBe('ready')
+    expect(states.some(s => s.status === 'verifying')).toBe(true)
+    expect(sha(await readFile(installed('carte.pak')))).toBe(sha(v2))
+    expect(existsSync(path.join(dir, 'game', '.vinheim-maj'))).toBe(false)
+  })
+
+  it('disque plein : refuse de commencer et dit combien liberer', async () => {
+    await setup()
+    publish('1', { 'g.pak': big('g', 1024) })
+    const state = await service([], { freeSpace: async () => 0 }).download()
+    expect(state.status).toBe('error')
+    expect(state.status === 'error' && state.reason).toBe('disk')
+    expect(state.status === 'error' && (state.needBytes ?? 0) > 1024).toBe(true)
+  })
+
+  it('serveur injoignable plusieurs fois de suite : abandon propre avec la cause reseau', async () => {
+    await setup()
+    manifest = { version: '1', name: 'V', files: [{ path: 'Assets/vinheim/h.pak', size: 10, sha256: sha('0123456789'), url: 'http://127.0.0.1:1/h.pak' }] }
+    const state = await service().download()
+    expect(state.status === 'error' && state.reason).toBe('network')
+  })
+
+  it('fichier modifie apres installation (antivirus, copie a la main) : redemande le telechargement', async () => {
+    await setup()
+    const data = big('i', 4096)
+    publish('1', { 'i.pak': data })
+    const map = service()
+    expect((await map.download()).status).toBe('ready')
+    expect((await map.check()).status).toBe('ready')
+    await writeFile(installed('i.pak'), big('z', 4096))
+    const later = new Date(Date.now() + 60_000)
+    await utimes(installed('i.pak'), later, later)
+    expect((await map.check()).status).toBe('outdated')
+    expect((await map.download()).status).toBe('ready')
+    expect(sha(await readFile(installed('i.pak')))).toBe(sha(data))
+  })
+})

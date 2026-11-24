@@ -1,14 +1,29 @@
 import { createHash } from 'node:crypto'
-import { createWriteStream, statSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createReadStream, createWriteStream, statSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { MapManifest, MapState } from '../../shared/contracts'
+import type { MapManifest, MapManifestFile, MapProblem, MapState } from '../../shared/contracts'
 import { emptyMapRecord, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, type LocalMapRecord } from '../../shared/map'
 
-// Telechargement de la map de Vinheim (Cloudflare R2) dans <nanos world>/Assets.
-// 1. check : lit le manifeste, compare avec map-state.json (ce que le launcher a deja pose) et la taille sur disque
-// 2. download : fichier par fichier, en .part, sha256 verifie avant de remplacer ; reprise = fichiers deja faits gardes
-// Pause = abandon du fichier en cours (il repart de zero a la reprise).
+// Telechargement de la map de Vinheim (Cloudflare R2) dans <nanos world>/Assets, avec garde-fous :
+// - tout arrive d'abord dans <nanos world>/.vinheim-maj (meme disque) : l'ancienne carte reste en place et jouable
+//   tant que la nouvelle n'est pas complete ET verifiee ; la bascule (renommages) se fait a la toute fin ;
+// - chaque fichier s'ecrit en .part ; une coupure, une pause ou un redemarrage du PC reprend au meme octet
+//   (requete HTTP « Range »), sans retelecharger ce qui est deja la ;
+// - chaque fichier est verifie (taille + sha256 du manifeste) ; abime -> efface et retelecharge tout seul ;
+// - coupure reseau ou serveur lent : nouveaux essais automatiques avec une attente qui grandit ;
+// - place sur le disque verifiee avant de commencer ; disque plein -> on dit combien liberer.
+
+type RetryOptions = {
+  // essais par fichier en cas de coupure reseau, attente entre deux (doublee a chaque fois, plafonnee)
+  attempts: number
+  baseDelayMs: number
+  maxDelayMs: number
+  // plus aucun octet recu pendant ce temps -> la connexion est consideree coupee
+  stallMs: number
+  // fichier abime : nouveaux essais immediats avant d'abandonner
+  corruptAttempts: number
+}
 
 type Options = {
   manifestUrl: string
@@ -16,21 +31,38 @@ type Options = {
   stateFile: string
   emit(state: MapState): void
   log(message: string): void
+  retry?: Partial<RetryOptions>
+  // place libre (octets) sur le disque du dossier ; remplacable dans les tests
+  freeSpace?(folder: string): Promise<number | null>
 }
 
 const PROGRESS_EVERY_MS = 250
+const SPEED_WINDOW_MS = 5_000
+const DISK_MARGIN = 256 * 1024 * 1024
+const STAGING = '.vinheim-maj'
+const DEFAULT_RETRY: RetryOptions = { attempts: 8, baseDelayMs: 2_000, maxDelayMs: 60_000, stallMs: 30_000, corruptAttempts: 3 }
+
+class CorruptError extends Error {}
+class DiskFullError extends Error { constructor(public needBytes: number) { super('Disque plein') } }
+class GiveUpError extends Error { constructor(public reason: MapProblem, message: string) { super(message) } }
+
+// Etat du dossier de transit : version visee et fichiers deja telecharges ET verifies
+type StagingRecord = { version: string; files: Record<string, { size: number; sha256: string }> }
 
 export class MapService {
   private state: MapState
   private manifest: MapManifest | null = null
   private abort: AbortController | null = null
+  private readonly retry: RetryOptions
 
   constructor(private readonly options: Options) {
     this.state = options.manifestUrl ? { status: 'checking' } : { status: 'disabled' }
+    this.retry = { ...DEFAULT_RETRY, ...options.retry }
   }
 
   current(): MapState { return this.state }
   folder(): string | null { return this.options.gameFolder() }
+  busy(): boolean { return this.abort !== null }
 
   private set(state: MapState): MapState { this.state = state; this.options.emit(state); return state }
 
@@ -38,35 +70,46 @@ export class MapService {
     try { return localMapRecordSchema.parse(JSON.parse(await readFile(this.options.stateFile, 'utf8'))) } catch { return emptyMapRecord() }
   }
 
-  private writeRecord(record: LocalMapRecord): Promise<void> { return writeFile(this.options.stateFile, JSON.stringify(record, null, 1), 'utf8') }
+  // Ecriture sure : fichier temporaire puis renommage (un PC qui s'eteint ne laisse pas un JSON coupe en deux)
+  private async writeRecord(record: LocalMapRecord): Promise<void> { await writeJson(this.options.stateFile, record) }
+
+  private plan(manifest: MapManifest, record: LocalMapRecord, folder: string): { files: MapManifestFile[]; bytes: number } {
+    return planMapDownload(manifest, record, file => statOf(path.join(folder, file))?.size ?? null, file => statOf(path.join(folder, file))?.mtime ?? null)
+  }
 
   async check(): Promise<MapState> {
     if (!this.options.manifestUrl) return this.set({ status: 'disabled' })
     if (this.abort) return this.state
     const folder = this.folder()
-    if (!folder) return this.set({ status: 'error', message: 'Installe nanos world avant de télécharger la map.', folder: null })
+    if (!folder) return this.set({ status: 'error', reason: 'nogame', message: 'Installe nanos world Playtest sur Steam.', folder: null })
     this.set({ status: 'checking' })
+    let raw: unknown
     try {
-      const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(10_000), cache: 'no-store' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const parsed = parseMapManifest(await response.json())
-      if (!parsed.ok) return this.set({ status: 'error', message: parsed.message, folder })
-      this.manifest = parsed.manifest
-      const record = await this.readRecord()
-      const plan = planMapDownload(parsed.manifest, record, file => sizeOf(path.join(folder, file)))
-      const status = mapStatus(record, plan)
-      const base = { version: parsed.manifest.version, name: parsed.manifest.name, folder }
-      if (status === 'ready') {
-        if (record.version !== parsed.manifest.version) await this.writeRecord({ ...record, version: parsed.manifest.version })
-        return this.set({ status: 'ready', ...base })
+      const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(15_000), cache: 'no-store' })
+      if (!response.ok) {
+        this.options.log(`Map : manifeste HTTP ${response.status}`)
+        return this.set({ status: 'error', reason: 'manifest', message: 'Le serveur de la carte ne répond pas correctement. Réessaie dans quelques minutes.', folder })
       }
-      return this.set({ status, ...base, installed: record.version, downloadBytes: plan.bytes, files: plan.files.length })
+      raw = await response.json()
     } catch (error) {
       this.options.log(`Map : manifeste injoignable (${String(error)})`)
-      return this.set({ status: 'error', message: 'Serveur de la map injoignable. Réessaie dans un moment.', folder })
+      return this.set({ status: 'error', reason: 'network', message: 'Vérifie ta connexion internet.', folder })
     }
+    const parsed = parseMapManifest(raw)
+    if (!parsed.ok) return this.set({ status: 'error', reason: 'manifest', message: parsed.message, folder })
+    this.manifest = parsed.manifest
+    const record = await this.readRecord()
+    const plan = this.plan(parsed.manifest, record, folder)
+    const status = mapStatus(record, plan)
+    const base = { version: parsed.manifest.version, name: parsed.manifest.name, folder }
+    if (status === 'ready') {
+      if (record.version !== parsed.manifest.version) await this.writeRecord({ ...record, version: parsed.manifest.version })
+      return this.set({ status: 'ready', ...base })
+    }
+    return this.set({ status, ...base, installed: record.version, downloadBytes: plan.bytes, files: plan.files.length })
   }
 
+  // Pause : on coupe la connexion, les .part restent sur le disque et la reprise repart du meme octet
   pause(): void { this.abort?.abort() }
 
   async download(): Promise<MapState> {
@@ -75,72 +118,237 @@ export class MapService {
     const manifest = this.manifest
     const folder = this.folder()
     if (!manifest || !folder || this.state.status === 'ready' || this.state.status === 'disabled' || this.state.status === 'error') return this.state
-    const record = await this.readRecord()
-    const plan = planMapDownload(manifest, record, file => sizeOf(path.join(folder, file)))
     const controller = new AbortController()
     this.abort = controller
     const base = { version: manifest.version, name: manifest.name, folder }
-    let done = 0
+    const record = await this.readRecord()
+    const plan = this.plan(manifest, record, folder)
+    const stagingDir = path.join(folder, STAGING)
+    const stagingFile = path.join(stagingDir, 'etat.json')
+
+    // Transit d'une autre version (abandonnee) : on repart propre
+    let staging = await readStaging(stagingFile)
+    if (!staging || staging.version !== manifest.version) {
+      await rm(stagingDir, { recursive: true, force: true })
+      staging = { version: manifest.version, files: {} }
+    }
+    const stage: StagingRecord = staging
+    await writeJson(stagingFile, stage)
+
+    const stagedPath = (file: MapManifestFile): string => path.join(stagingDir, ...file.path.split('/'))
+    const isStaged = (file: MapManifestFile): boolean => {
+      const known = stage.files[file.path]
+      return !!known && known.sha256 === file.sha256 && known.size === file.size && statOf(stagedPath(file))?.size === file.size
+    }
+
+    // Progression : deja verifie + deja en .part + ce qui arrive ; vitesse moyennee sur les 5 dernieres secondes
+    let done = plan.files.reduce((sum, file) => sum + (isStaged(file) ? file.size : Math.min(file.size, statOf(`${stagedPath(file)}.part`)?.size ?? 0)), 0)
+    const samples: Array<[number, number]> = [[Date.now(), done]]
     let lastEmit = 0
-    const started = Date.now()
+    let retryIn: number | undefined
+    const speed = (): number => {
+      const now = Date.now()
+      while (samples.length > 2 && now - samples[0]![0] > SPEED_WINDOW_MS) samples.shift()
+      const [t0, b0] = samples[0]!
+      return now - t0 < 500 ? 0 : Math.max(0, Math.round((done - b0) / ((now - t0) / 1000)))
+    }
     const progress = (force = false): void => {
       const now = Date.now()
       if (!force && now - lastEmit < PROGRESS_EVERY_MS) return
       lastEmit = now
-      const seconds = Math.max(0.5, (now - started) / 1000)
-      this.set({ status: 'downloading', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: Math.round(done / seconds) })
+      samples.push([now, done])
+      this.set({ status: 'downloading', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: retryIn ? 0 : speed(), ...(retryIn ? { retryInSeconds: retryIn } : {}) })
     }
-    progress(true)
+
     try {
+      // Place sur le disque : ce qui reste a telecharger + une marge
+      const remaining = plan.bytes - done
+      const free = await (this.options.freeSpace ?? freeSpaceOf)(folder)
+      if (free !== null && free < remaining + DISK_MARGIN) throw new DiskFullError(remaining + DISK_MARGIN - free)
+
+      progress(true)
       for (const file of plan.files) {
         const target = path.join(folder, ...file.path.split('/'))
         // Garde-fou en plus de safeRelativePath : jamais hors de <nanos world>/Assets
-        if (!target.startsWith(path.join(folder, 'Assets') + path.sep)) throw new Error(`Chemin refusé : ${file.path}`)
+        if (!target.startsWith(path.join(folder, 'Assets') + path.sep)) throw new GiveUpError('manifest', `Chemin refusé : ${file.path}`)
+        if (isStaged(file)) continue
+        const destination = stagedPath(file)
+        await mkdir(path.dirname(destination), { recursive: true })
+        await this.fetchWithRetry(file, destination, controller.signal, bytes => { done += bytes; progress() }, seconds => { retryIn = seconds; progress(true) }, lost => { done -= lost })
+        retryIn = undefined
+        stage.files[file.path] = { size: file.size, sha256: file.sha256 }
+        await writeJson(stagingFile, stage)
+      }
+
+      // Tout est la et verifie : bascule de l'ancienne carte vers la nouvelle
+      this.set({ status: 'verifying', ...base })
+      for (const file of plan.files) {
+        if (statOf(stagedPath(file))?.size !== file.size) throw new GiveUpError('corrupt', `Fichier manquant avant la bascule : ${file.path}`)
+      }
+      for (const file of plan.files) {
+        const target = path.join(folder, ...file.path.split('/'))
         await mkdir(path.dirname(target), { recursive: true })
-        await fetchFile(file.url, `${target}.part`, file.sha256, file.size, controller.signal, bytes => { done += bytes; progress() })
-        await rename(`${target}.part`, target)
-        record.files[file.path] = { size: file.size, sha256: file.sha256 }
-        await this.writeRecord(record)
+        await rename(stagedPath(file), target)
+        record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: statOf(target)?.mtime }
+      }
+      // Fichiers de l'ancienne version qui n'existent plus dans la nouvelle
+      const wanted = new Set(manifest.files.map(file => file.path))
+      for (const old of Object.keys(record.files)) {
+        if (wanted.has(old)) continue
+        const stale = path.join(folder, ...old.split('/'))
+        if (stale.startsWith(path.join(folder, 'Assets') + path.sep)) await rm(stale, { force: true })
+        delete record.files[old]
       }
       record.version = manifest.version
       await this.writeRecord(record)
+      await rm(stagingDir, { recursive: true, force: true })
       this.options.log(`Map ${manifest.version} installée (${plan.files.length} fichier(s)).`)
       return this.set({ status: 'ready', ...base })
     } catch (error) {
       if (controller.signal.aborted) return this.set({ status: 'paused', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: 0 })
       this.options.log(`Map : téléchargement interrompu (${String(error)})`)
-      return this.set({ status: 'error', message: 'Téléchargement interrompu. Vérifie ta connexion puis réessaie.', folder })
+      if (error instanceof DiskFullError) return this.set({ status: 'error', reason: 'disk', needBytes: error.needBytes, message: 'Pas assez de place sur le disque.', folder })
+      if (error instanceof GiveUpError) return this.set({ status: 'error', reason: error.reason, message: error.message, folder })
+      return this.set({ status: 'error', reason: 'network', message: 'Vérifie ta connexion internet.', folder })
     } finally { this.abort = null }
+  }
+
+  // Un fichier, avec nouveaux essais : coupure -> attente croissante puis reprise au meme octet ; abime -> on recommence
+  private async fetchWithRetry(file: MapManifestFile, destination: string, signal: AbortSignal, onBytes: (bytes: number) => void, onWait: (seconds: number | undefined) => void, onLost: (bytes: number) => void): Promise<void> {
+    let networkFails = 0
+    let corruptFails = 0
+    for (;;) {
+      try {
+        await fetchResumable(file, destination, signal, onBytes, onLost, this.retry.stallMs)
+        onWait(undefined)
+        return
+      } catch (error) {
+        if (signal.aborted) throw error
+        if (isDiskFull(error)) throw new DiskFullError(file.size)
+        if (error instanceof CorruptError) {
+          corruptFails++
+          this.options.log(`Map : ${file.path} abîmé (${corruptFails}/${this.retry.corruptAttempts}), retéléchargement.`)
+          if (corruptFails >= this.retry.corruptAttempts) throw new GiveUpError('corrupt', `Le fichier ${file.path} arrive abîmé à chaque fois. Réessaie plus tard.`)
+          continue
+        }
+        networkFails++
+        if (networkFails >= this.retry.attempts) throw new GiveUpError('network', 'Vérifie ta connexion internet.')
+        const delay = Math.min(this.retry.maxDelayMs, this.retry.baseDelayMs * 2 ** (networkFails - 1))
+        this.options.log(`Map : coupure sur ${file.path} (${String(error)}), nouvel essai ${networkFails + 1}/${this.retry.attempts} dans ${Math.round(delay / 1000)} s.`)
+        onWait(Math.max(1, Math.round(delay / 1000)))
+        await sleep(delay, signal)
+      }
+    }
   }
 }
 
-function sizeOf(file: string): number | null {
-  try { return statSync(file).size } catch { return null }
+function statOf(file: string): { size: number; mtime: number } | null {
+  try { const s = statSync(file); return { size: s.size, mtime: Math.round(s.mtimeMs) } } catch { return null }
 }
 
-// Telecharge url dans destination en calculant le sha256 au passage ; refuse un fichier different du manifeste
-async function fetchFile(url: string, destination: string, sha256: string, size: number, signal: AbortSignal, onBytes: (bytes: number) => void): Promise<void> {
-  const response = await fetch(url, { signal })
-  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} pour ${url}`)
-  const hash = createHash('sha256')
-  const out = createWriteStream(destination)
-  let written = 0
+async function freeSpaceOf(folder: string): Promise<number | null> {
+  try { const s = await statfs(folder); return Number(s.bavail) * Number(s.bsize) } catch { return null }
+}
+
+function isDiskFull(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'ENOSPC'
+}
+
+async function readStaging(file: string): Promise<StagingRecord | null> {
   try {
-    const reader = response.body.getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      hash.update(value)
-      written += value.byteLength
-      if (written > size) throw new Error('Fichier plus gros que prévu.')
-      if (!out.write(value)) await new Promise<void>(resolve => out.once('drain', () => resolve()))
-      onBytes(value.byteLength)
+    const raw = JSON.parse(await readFile(file, 'utf8')) as StagingRecord
+    return typeof raw?.version === 'string' && raw.files && typeof raw.files === 'object' ? raw : null
+  } catch { return null }
+}
+
+async function writeJson(file: string, data: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(`${file}.tmp`, JSON.stringify(data, null, 1), 'utf8')
+  await rename(`${file}.tmp`, file)
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new Error('pause')); return }
+    const onAbort = (): void => { clearTimeout(timer); reject(new Error('pause')) }
+    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve() }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+// Sha256 de ce qui est deja dans le .part (pour reprendre sans tout relire depuis internet)
+async function hashOf(file: string): Promise<ReturnType<typeof createHash>> {
+  const hash = createHash('sha256')
+  await new Promise<void>((resolve, reject) => {
+    createReadStream(file).on('data', chunk => hash.update(chunk)).on('end', () => resolve()).on('error', reject)
+  })
+  return hash
+}
+
+// Telecharge url dans destination.part, en reprenant au dernier octet recu (Range), puis verifie taille et sha256.
+// onLost(n) : octets deja comptes mais perdus (fichier abime efface, ou serveur qui ignore la reprise).
+async function fetchResumable(file: MapManifestFile, destination: string, signal: AbortSignal, onBytes: (bytes: number) => void, onLost: (bytes: number) => void, stallMs: number): Promise<void> {
+  const part = `${destination}.part`
+  let existing = statOf(part)?.size ?? 0
+  if (existing > file.size) { await rm(part, { force: true }); onLost(existing); existing = 0 }
+
+  // Connexion de cet essai : coupee par la pause du joueur, ou si plus rien n'arrive pendant stallMs
+  const attempt = new AbortController()
+  const onAbort = (): void => attempt.abort()
+  signal.addEventListener('abort', onAbort, { once: true })
+  let stall: NodeJS.Timeout | undefined
+  const arm = (): void => { clearTimeout(stall); stall = setTimeout(() => attempt.abort(new Error('connexion figée')), stallMs) }
+  const corrupt = async (message: string): Promise<never> => {
+    const lost = statOf(part)?.size ?? 0
+    await rm(part, { force: true })
+    onLost(lost)
+    throw new CorruptError(message)
+  }
+
+  try {
+    if (existing === file.size) {
+      // Tout est deja dans le .part (coupure juste avant la verification) : on verifie directement
+      if ((await hashOf(part)).digest('hex') !== file.sha256) await corrupt('Fichier corrompu (sha256 différent).')
+      await rename(part, destination)
+      return
     }
-    await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => error ? reject(error) : resolve()))
-    if (written !== size || hash.digest('hex') !== sha256) throw new Error('Fichier corrompu (sha256 différent).')
-  } catch (error) {
-    out.destroy()
-    await rm(destination, { force: true })
-    throw error
+    arm()
+    const response = await fetch(file.url, { signal: attempt.signal, headers: existing > 0 ? { Range: `bytes=${existing}-` } : {} })
+    const append = existing > 0 && response.status === 206
+    if (!append) {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      // le serveur renvoie le fichier entier : ce qu'on avait deja ne compte plus
+      if (existing > 0) { onLost(existing); existing = 0 }
+    }
+    if (!response.body) throw new Error('Réponse vide')
+
+    const hash = append ? await hashOf(part) : createHash('sha256')
+    const out = createWriteStream(part, { flags: append ? 'a' : 'w' })
+    const outError = new Promise<never>((_, reject) => out.once('error', reject))
+    outError.catch(() => undefined)
+    let written = existing
+    let tooBig = false
+    try {
+      const reader = response.body.getReader()
+      for (;;) {
+        const { done, value } = await Promise.race([reader.read(), outError])
+        if (done) break
+        arm()
+        if (written + value.byteLength > file.size) { tooBig = true; break }
+        written += value.byteLength
+        hash.update(value)
+        if (!out.write(value)) await Promise.race([new Promise<void>(resolve => out.once('drain', () => resolve())), outError])
+        onBytes(value.byteLength)
+      }
+    } finally {
+      await new Promise<void>(resolve => out.end(() => resolve()))
+    }
+    if (tooBig) await corrupt('Fichier plus gros que prévu.')
+    if (written !== file.size) throw new Error(`Fichier incomplet (${written}/${file.size} octets)`)
+    if (hash.digest('hex') !== file.sha256) await corrupt('Fichier corrompu (sha256 différent).')
+    await rename(part, destination)
+  } finally {
+    clearTimeout(stall)
+    signal.removeEventListener('abort', onAbort)
   }
 }
