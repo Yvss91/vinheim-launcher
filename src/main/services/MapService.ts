@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, statSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { MapManifest, MapManifestFile, MapProblem, MapState } from '../../shared/contracts'
 import { emptyMapRecord, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, type LocalMapRecord } from '../../shared/map'
@@ -73,15 +73,19 @@ export class MapService {
   // Ecriture sure : fichier temporaire puis renommage (un PC qui s'eteint ne laisse pas un JSON coupe en deux)
   private async writeRecord(record: LocalMapRecord): Promise<void> { await writeJson(this.options.stateFile, record) }
 
-  private plan(manifest: MapManifest, record: LocalMapRecord, folder: string): { files: MapManifestFile[]; bytes: number } {
-    return planMapDownload(manifest, record, file => statOf(path.join(folder, file))?.size ?? null, file => statOf(path.join(folder, file))?.mtime ?? null)
+  // Une seule lecture (taille + date) par fichier, en parallele : le controle de toute la carte reste quasi instantane
+  private async plan(manifest: MapManifest, record: LocalMapRecord, folder: string, known?: Map<string, DiskStat | null>): Promise<{ files: MapManifestFile[]; bytes: number }> {
+    const stats = known ?? await statAll(folder, manifest.files.map(file => file.path))
+    return planMapDownload(manifest, record, file => stats.get(file)?.size ?? null, file => stats.get(file)?.mtime ?? null)
   }
 
-  async check(): Promise<MapState> {
+  // fresh = false (clic sur JOUER) : on reutilise le manifeste deja charge, seul le disque est relu
+  async check(fresh = true): Promise<MapState> {
     if (!this.options.manifestUrl) return this.set({ status: 'disabled' })
     if (this.abort) return this.state
     const folder = this.folder()
     if (!folder) return this.set({ status: 'error', reason: 'nogame', message: 'Installe nanos world Playtest sur Steam.', folder: null })
+    if (!fresh && this.manifest) return this.compare(this.manifest, folder)
     this.set({ status: 'checking' })
     let raw: unknown
     try {
@@ -98,13 +102,19 @@ export class MapService {
     const parsed = parseMapManifest(raw)
     if (!parsed.ok) return this.set({ status: 'error', reason: 'manifest', message: parsed.message, folder })
     this.manifest = parsed.manifest
+    return this.compare(parsed.manifest, folder)
+  }
+
+  // Disque compare au manifeste : presence, taille et date de chaque fichier (une lecture chacun, en parallele)
+  private async compare(manifest: MapManifest, folder: string): Promise<MapState> {
     const record = await this.readRecord()
-    await this.recheckTouched(parsed.manifest, record, folder)
-    const plan = this.plan(parsed.manifest, record, folder)
+    const stats = await statAll(folder, manifest.files.map(file => file.path))
+    await this.recheckTouched(manifest, record, folder, stats)
+    const plan = await this.plan(manifest, record, folder, stats)
     const status = mapStatus(record, plan)
-    const base = { version: parsed.manifest.version, name: parsed.manifest.name, folder }
+    const base = { version: manifest.version, name: manifest.name, folder }
     if (status === 'ready') {
-      if (record.version !== parsed.manifest.version) await this.writeRecord({ ...record, version: parsed.manifest.version })
+      if (record.version !== manifest.version) await this.writeRecord({ ...record, version: manifest.version })
       return this.set({ status: 'ready', ...base })
     }
     return this.set({ status, ...base, installed: record.version, downloadBytes: plan.bytes, files: plan.files.length })
@@ -112,12 +122,12 @@ export class MapService {
 
   // Controle rapide (avant chaque JOUER et a chaque demarrage) : taille et date de chaque fichier comparees a ce que
   // le launcher a pose. Un fichier dont seule la date a change est re-hashe : intact -> on garde, abime -> a retelecharger.
-  private async recheckTouched(manifest: MapManifest, record: LocalMapRecord, folder: string): Promise<void> {
+  private async recheckTouched(manifest: MapManifest, record: LocalMapRecord, folder: string, stats: Map<string, DiskStat | null>): Promise<void> {
     let changed = false
     for (const file of manifest.files) {
       const known = record.files[file.path]
       if (!known || known.sha256 !== file.sha256 || known.size !== file.size || known.mtime === undefined) continue
-      const disk = statOf(path.join(folder, ...file.path.split('/')))
+      const disk = stats.get(file.path)
       if (!disk || disk.size !== file.size || Math.abs(disk.mtime - known.mtime) <= 2000) continue
       const intact = (await hashOf(path.join(folder, ...file.path.split('/')))).digest('hex') === file.sha256
       if (intact) record.files[file.path] = { ...known, mtime: disk.mtime }
@@ -185,7 +195,7 @@ export class MapService {
     this.abort = controller
     const base = { version: manifest.version, name: manifest.name, folder }
     const record = await this.readRecord()
-    const plan = this.plan(manifest, record, folder)
+    const plan = await this.plan(manifest, record, folder)
     const stagingDir = path.join(folder, STAGING)
     const stagingFile = path.join(stagingDir, 'etat.json')
 
@@ -305,7 +315,23 @@ export class MapService {
   }
 }
 
-function statOf(file: string): { size: number; mtime: number } | null {
+type DiskStat = { size: number; mtime: number }
+const STAT_CONCURRENCY = 64
+
+// Taille + date de chaque fichier (chemins relatifs au dossier du jeu), lues en parallele ; null = absent
+async function statAll(folder: string, files: string[]): Promise<Map<string, DiskStat | null>> {
+  const out = new Map<string, DiskStat | null>()
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, files.length) }, async () => {
+    while (next < files.length) {
+      const file = files[next++]!
+      try { const s = await stat(path.join(folder, ...file.split('/'))); out.set(file, { size: s.size, mtime: Math.round(s.mtimeMs) }) } catch { out.set(file, null) }
+    }
+  }))
+  return out
+}
+
+function statOf(file: string): DiskStat | null {
   try { const s = statSync(file); return { size: s.size, mtime: Math.round(s.mtimeMs) } } catch { return null }
 }
 

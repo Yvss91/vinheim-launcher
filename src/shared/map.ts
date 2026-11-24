@@ -30,7 +30,7 @@ export const mapManifestSchema = z.object({
   name: z.string().trim().max(60).catch('Vinheim'),
   // URL de base : chaque fichier sans url propre est servi a baseUrl + path
   baseUrl: fileUrl.optional(),
-  files: z.array(fileSchema).max(20_000)
+  files: z.array(fileSchema).max(200_000)
 })
 
 // Manifeste valide et normalise : chemins surs, URL complete pour chaque fichier, pas de doublon

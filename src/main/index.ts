@@ -126,7 +126,7 @@ function registerIpc(): void {
     // JOUER refuse tant que la carte n'est pas complete ET verifiee : controle rapide de tous les fichiers juste avant
     // (taille + date, re-hash de ceux qui ont change) ; un fichier abime ou manquant part au retelechargement
     if (map.busy()) return { success: false, message: 'Attends la fin de la mise à jour de la carte.' }
-    const mapState = preview ? map.current() : await map.check()
+    const mapState = preview ? map.current() : await map.check(false)
     if (mapState.status === 'missing' || mapState.status === 'outdated') { void map.download(); return { success: false, message: 'Des fichiers de la carte sont abîmés ou manquants : réparation en cours.' } }
     if (mapState.status !== 'ready' && mapState.status !== 'disabled' && !preview) return { success: false, message: 'La carte n’est pas prête. Réessaie dans un instant.' }
     if (!steamRunning()) return { success: false, message: 'Ouvre Steam, puis Réessayer.' }
