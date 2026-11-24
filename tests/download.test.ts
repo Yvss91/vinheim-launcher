@@ -13,7 +13,7 @@ import { MapService } from '../src/main/services/MapService'
 const sha = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex')
 const big = (seed: string, size: number): Buffer => Buffer.alloc(size, seed)
 
-type Behaviour = { chunk: number; delayMs: number; cutAfter?: number; corruptOnce?: boolean; ignoreRange?: boolean; hangOnce?: boolean }
+type Behaviour = { chunk: number; delayMs: number; cutAfter?: number; corruptOnce?: boolean; ignoreRange?: boolean; hangOnce?: boolean; slowDown?: number }
 
 describe('telechargement blinde de la map', () => {
   let server: Server
@@ -31,6 +31,7 @@ describe('telechargement blinde de la map', () => {
     const body = files.get(req.url ?? '')
     if (!body) { res.statusCode = 404; res.end(); return }
     requests.push({ url: req.url ?? '', range: req.headers.range })
+    if (behaviour.slowDown) { behaviour.slowDown--; res.writeHead(429, { 'retry-after': '0' }); res.end('error code: 1015'); return }
     if (behaviour.hangOnce) { behaviour.hangOnce = false; res.writeHead(200, { 'content-length': body.length }); res.flushHeaders(); return }
     let start = 0
     const range = /^bytes=(\d+)-$/.exec(req.headers.range ?? '')
@@ -134,6 +135,17 @@ describe('telechargement blinde de la map', () => {
       server.removeAllListeners('request')
       server.on('request', counting)
     }
+  })
+
+  it('serveur qui demande de ralentir (429, limite Cloudflare) : attend et reprend, sans abandonner ni garder la page d erreur', async () => {
+    await setup()
+    const data = big('z', 200_000)
+    publish('1', { 'z.pak': data })
+    behaviour = { chunk: 64 * 1024, delayMs: 0, slowDown: 12 }
+    const map = service([], { retry: { attempts: 2, baseDelayMs: 5, maxDelayMs: 20, stallMs: 300, corruptAttempts: 3 } })
+    await map.check()
+    expect((await map.download()).status).toBe('ready')
+    expect(sha(await readFile(installed('z.pak')))).toBe(sha(data))
   })
 
   it('reprise apres redemarrage du launcher (nouvelle instance) au meme octet', async () => {

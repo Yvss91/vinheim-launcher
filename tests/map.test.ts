@@ -79,7 +79,7 @@ describe('MapService (vrai telechargement sur un serveur local)', () => {
   afterAll(async () => { server.close(); await rm(dir, { recursive: true, force: true }) })
 
   // Le schema exige https : le test sert en http et passe les URL deja resolues par un faux fetch
-  const service = (states: MapState[]): MapService => new MapService({ manifestUrl: `${base}/manifest.json`, gameFolder: () => path.join(dir, 'game'), stateFile: path.join(dir, 'map-state.json'), emit: state => states.push(state), log: () => undefined })
+  const service = (states: MapState[]): MapService => new MapService({ manifestUrl: `${base}/manifest.json`, gameFolder: () => path.join(dir, 'game'), stateFile: path.join(dir, 'map-state.json'), emit: state => states.push(state), log: () => undefined, fileUrl: url => url.replace('https://cdn.test', base) })
   const realFetch = globalThis.fetch
   beforeAll(() => { globalThis.fetch = ((url: string, init?: RequestInit) => realFetch(String(url).replace('https://cdn.test', base), init)) as typeof fetch })
   afterAll(() => { globalThis.fetch = realFetch })

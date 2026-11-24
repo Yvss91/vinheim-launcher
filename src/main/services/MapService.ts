@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, statSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import http, { type IncomingMessage } from 'node:http'
+import https from 'node:https'
 import path from 'node:path'
 import type { MapManifest, MapManifestFile, MapProblem, MapState } from '../../shared/contracts'
 import { emptyMapRecord, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, type LocalMapRecord } from '../../shared/map'
@@ -34,18 +36,24 @@ type Options = {
   retry?: Partial<RetryOptions>
   // place libre (octets) sur le disque du dossier ; remplacable dans les tests
   freeSpace?(folder: string): Promise<number | null>
+  // tests seulement : redirige l'adresse d'un fichier (le manifeste exige https, les tests servent en http local)
+  fileUrl?(url: string): string
 }
 
 const PROGRESS_EVERY_MS = 250
 const SPEED_WINDOW_MS = 5_000
 const DISK_MARGIN = 256 * 1024 * 1024
 const STAGING = '.vinheim-maj'
-const DOWNLOAD_CONCURRENCY = 16
+// 8 a la fois : assez pour remplir une fibre, sans declencher la limite de l'adresse publique r2.dev (erreur 1015)
+const DOWNLOAD_CONCURRENCY = 8
+const MAX_SLOWDOWNS = 30
 const STAGING_SAVE_MS = 2_000
 const DEFAULT_RETRY: RetryOptions = { attempts: 8, baseDelayMs: 2_000, maxDelayMs: 60_000, stallMs: 30_000, corruptAttempts: 3 }
 
 class CorruptError extends Error {}
 class DiskFullError extends Error { constructor(public needBytes: number) { super('Disque plein') } }
+// Serveur qui demande de ralentir (HTTP 429/503, limite de Cloudflare) : on attend, sans compter un echec reseau
+class SlowDownError extends Error { constructor(public waitMs: number | null) { super('Serveur occupé (HTTP 429)') } }
 class GiveUpError extends Error { constructor(public reason: MapProblem, message: string) { super(message) } }
 
 // Etat du dossier de transit : version visee et fichiers deja telecharges ET verifies
@@ -326,9 +334,10 @@ export class MapService {
   private async fetchWithRetry(file: MapManifestFile, destination: string, signal: AbortSignal, onBytes: (bytes: number) => void, onWait: (seconds: number | undefined) => void, onLost: (bytes: number) => void): Promise<void> {
     let networkFails = 0
     let corruptFails = 0
+    let slowDowns = 0
     for (;;) {
       try {
-        await fetchResumable(file, destination, signal, onBytes, onLost, this.retry.stallMs)
+        await fetchResumable(this.options.fileUrl ? { ...file, url: this.options.fileUrl(file.url) } : file, destination, signal, onBytes, onLost, this.retry.stallMs)
         onWait(undefined)
         return
       } catch (error) {
@@ -338,6 +347,14 @@ export class MapService {
           corruptFails++
           this.options.log(`Map : ${file.path} abîmé (${corruptFails}/${this.retry.corruptAttempts}), retéléchargement.`)
           if (corruptFails >= this.retry.corruptAttempts) throw new GiveUpError('corrupt', `Le fichier ${file.path} arrive abîmé à chaque fois. Réessaie plus tard.`)
+          continue
+        }
+        if (error instanceof SlowDownError && slowDowns < MAX_SLOWDOWNS) {
+          slowDowns++
+          const wait = Math.min(this.retry.maxDelayMs, error.waitMs ?? this.retry.baseDelayMs * 2 ** Math.min(slowDowns - 1, 5))
+          this.options.log(`Map : serveur occupé sur ${file.path}, nouvel essai dans ${Math.round(wait / 1000)} s.`)
+          onWait(Math.max(1, Math.round(wait / 1000)))
+          await sleep(wait, signal)
           continue
         }
         networkFails++
@@ -438,14 +455,19 @@ async function fetchResumable(file: MapManifestFile, destination: string, signal
       return
     }
     arm()
-    const response = await fetch(file.url, { signal: attempt.signal, headers: existing > 0 ? { Range: `bytes=${existing}-` } : {} })
-    const append = existing > 0 && response.status === 206
+    const response = await httpGet(file.url, existing > 0 ? { Range: `bytes=${existing}-` } : {}, attempt.signal)
+    const append = existing > 0 && response.statusCode === 206
     if (!append) {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const status = response.statusCode ?? 0
+      if (status === 429 || status === 503) {
+        const after = Number(response.headers['retry-after'])
+        response.destroy()
+        throw new SlowDownError(Number.isFinite(after) && after > 0 ? after * 1000 : null)
+      }
+      if (status < 200 || status >= 300) { response.destroy(); throw new Error(`HTTP ${status}`) }
       // le serveur renvoie le fichier entier : ce qu'on avait deja ne compte plus
       if (existing > 0) { onLost(existing); existing = 0 }
     }
-    if (!response.body) throw new Error('Réponse vide')
 
     const hash = append ? await hashOf(part) : createHash('sha256')
     const out = createWriteStream(part, { flags: append ? 'a' : 'w' })
@@ -454,9 +476,9 @@ async function fetchResumable(file: MapManifestFile, destination: string, signal
     let written = existing
     let tooBig = false
     try {
-      const reader = response.body.getReader()
+      const chunks = response[Symbol.asyncIterator]() as AsyncIterator<Buffer>
       for (;;) {
-        const { done, value } = await Promise.race([reader.read(), outError])
+        const { done, value } = await Promise.race([chunks.next(), outError])
         if (done) break
         arm()
         if (written + value.byteLength > file.size) { tooBig = true; break }
@@ -466,6 +488,8 @@ async function fetchResumable(file: MapManifestFile, destination: string, signal
         onBytes(value.byteLength)
       }
     } finally {
+      // toujours liberer la connexion (fichier trop gros, erreur disque...) : jamais de reponse laissee a moitie lue
+      if (!response.complete) response.destroy()
       await new Promise<void>(resolve => out.end(() => resolve()))
     }
     if (tooBig) await corrupt('Fichier plus gros que prévu.')
@@ -476,4 +500,26 @@ async function fetchResumable(file: MapManifestFile, destination: string, signal
     clearTimeout(stall)
     signal.removeEventListener('abort', onAbort)
   }
+}
+
+// Client HTTP classique de Node (et non fetch/undici) pour les fichiers de la carte : sous Electron, undici plante
+// le launcher (« assert(!this.paused) ») quand le serveur ferme une connexion pendant qu'on attend le disque.
+// Connexions reutilisees (keep-alive) ; la coupure (pause, connexion figee) passe par signal.
+const AGENTS = { http: new http.Agent({ keepAlive: true, maxSockets: 32 }), https: new https.Agent({ keepAlive: true, maxSockets: 32 }) }
+
+function httpGet(url: string, headers: Record<string, string>, signal: AbortSignal, redirects = 3): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const secure = url.startsWith('https:')
+    const request = (secure ? https : http).get(url, { headers, signal, agent: secure ? AGENTS.https : AGENTS.http }, response => {
+      const status = response.statusCode ?? 0
+      const location = response.headers.location
+      if (status >= 300 && status < 400 && location && redirects > 0) {
+        response.resume()
+        httpGet(new URL(location, url).toString(), headers, signal, redirects - 1).then(resolve, reject)
+        return
+      }
+      resolve(response)
+    })
+    request.on('error', reject)
+  })
 }

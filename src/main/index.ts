@@ -22,6 +22,10 @@ const serverStatus = new ServerStatusService()
 const gameLauncher = new GameLauncherService()
 const community = new CommunityService()
 let mainWindow: BrowserWindow | null = null
+// Filet de securite : une erreur imprevue (reseau, librairie) est notee dans le journal au lieu de fermer le launcher
+// sur une fenetre « JavaScript error » ; le telechargement de la carte a ses propres nouveaux essais.
+process.on('uncaughtException', error => { void logger.write('error', `Erreur inattendue : ${error?.stack ?? String(error)}`) })
+
 const map = new MapService({
   manifestUrl: process.env.VINHEIM_MAP_MANIFEST_URL || DEFAULT_MAP_MANIFEST_URL,
   // VINHEIM_GAME_FOLDER (dev seulement) : dossier de test a la place de celui de nanos world
