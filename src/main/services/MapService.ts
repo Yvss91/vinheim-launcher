@@ -90,6 +90,11 @@ export class MapService {
     let raw: unknown
     try {
       const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(15_000), cache: 'no-store' })
+      // Pas encore de carte publiee sur R2 (bucket vide) : pas de telechargement, JOUER reste possible
+      if (response.status === 404) {
+        this.options.log('Map : aucun manifeste publie (404), telechargement de la carte desactive')
+        return this.set({ status: 'disabled' })
+      }
       if (!response.ok) {
         this.options.log(`Map : manifeste HTTP ${response.status}`)
         return this.set({ status: 'error', reason: 'manifest', message: 'Le serveur de la carte ne répond pas correctement. Réessaie dans quelques minutes.', folder })

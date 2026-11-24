@@ -26,6 +26,7 @@ describe('telechargement blinde de la map', () => {
   let served = 0
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (req.url === '/manifest.json' && manifest === null) { res.statusCode = 404; res.end(); return }
     if (req.url === '/manifest.json') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(manifest)); return }
     const body = files.get(req.url ?? '')
     if (!body) { res.statusCode = 404; res.end(); return }
@@ -200,6 +201,13 @@ describe('telechargement blinde de la map', () => {
     expect(state.status).toBe('error')
     expect(state.status === 'error' && state.reason).toBe('disk')
     expect(state.status === 'error' && (state.needBytes ?? 0) > 1024).toBe(true)
+  })
+
+  it('aucune carte publiee (manifeste 404, bucket vide) : telechargement desactive, JOUER reste possible', async () => {
+    await setup()
+    manifest = null
+    const state = await service().check()
+    expect(state.status).toBe('disabled')
   })
 
   it('serveur injoignable plusieurs fois de suite : abandon propre avec la cause reseau', async () => {
