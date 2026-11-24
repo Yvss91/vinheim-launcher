@@ -25,7 +25,8 @@ const community = new CommunityService()
 let mainWindow: BrowserWindow | null = null
 const map = new MapService({
   manifestUrl: process.env.VINHEIM_MAP_MANIFEST_URL || DEFAULT_MAP_MANIFEST_URL,
-  gameFolder: () => gameLauncher.installFolder(),
+  // VINHEIM_GAME_FOLDER (dev seulement) : dossier de test a la place de celui de nanos world
+  gameFolder: () => (!app.isPackaged && process.env.VINHEIM_GAME_FOLDER) || gameLauncher.installFolder(),
   stateFile: path.join(app.getPath('userData'), 'map-state.json'),
   emit: state => { mainWindow?.webContents.send(IPC.mapChanged, state); onMapState(state) },
   log: message => void logger.write('info', message)
