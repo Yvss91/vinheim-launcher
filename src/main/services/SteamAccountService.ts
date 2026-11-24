@@ -1,12 +1,15 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { z } from 'zod'
 import type { SteamAccount } from '../../shared/contracts'
-import { STEAM_ID64_BASE, steamId64Schema } from '../../shared/account'
 
-// Compte Steam connecte sur ce PC, pour la candidature (le joueur ne tape jamais son SteamID).
+// Compte Steam connecte sur ce PC : JOUER exige que Steam soit ouvert (source 'active').
 // 1. HKCU\Software\Valve\Steam\ActiveProcess\ActiveUser = id de compte 32 bits (0 si Steam est ferme)
 // 2. sinon <SteamPath>/config/loginusers.vdf : l'utilisateur marque MostRecent "1"
+
+const STEAM_ID64_BASE = 76561197960265728n
+const steamId64Schema = z.string().regex(/^7656119\d{10}$/)
 
 export function accountIdToSteamId64(accountId: number | string): string | null {
   const id = typeof accountId === 'number' ? accountId : Number(accountId)
