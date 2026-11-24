@@ -254,7 +254,9 @@ export class MapService {
       }
       // Plusieurs fichiers a la fois : la carte compte des milliers de petits fichiers, un par un chaque requete
       // coute un aller-retour reseau et le debit s'effondre. Le premier echec arrete les autres connexions.
-      const todo = plan.files.filter(file => !isStaged(file))
+      // les plus gros d abord : ils partent tous en parallele des le debut, les petits remplissent les trous (sinon
+      // la fin du telechargement se joue sur un ou deux gros fichiers, a la vitesse d une seule connexion)
+      const todo = plan.files.filter(file => !isStaged(file)).sort((a, b) => b.size - a.size)
       const workers = new AbortController()
       const onPause = (): void => workers.abort()
       controller.signal.addEventListener('abort', onPause, { once: true })
