@@ -60,6 +60,8 @@ export type CommunityData = {
   news: CommunityNews[]
   giveaways: CommunityGiveaway[]
   contest: CommunityContest | null
+  // Etat des serveurs de jeu vu par le pont jeu-panel (secours quand le port de requete ne repond pas)
+  gameStatus: Array<{ id: string; name: string; online: boolean; players: number; maxPlayers: number }>
 }
 export type GameServerAddress = { host: string; port: number; queryPort: number }
 // panel = adresse du site ; local = serveur trouve sur ce PC (l'hote) ; build = adresse de secours figee au build

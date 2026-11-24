@@ -41,7 +41,8 @@ export const communityDataSchema = z.object({
   bot: z.object({ online: z.boolean().catch(false), ping: count, updatedAt: z.string().nullable().catch(null) }).catch({ online: false, ping: 0, updatedAt: null }),
   news: z.array(z.object({ id: z.string(), title: z.string(), excerpt: text, body: text, tag: z.string().catch('Serveur'), imageUrl: text, url: text, pinned: z.boolean().catch(false), publishedAt: isoDate })).catch([]),
   giveaways: z.array(z.object({ id: z.string(), prize: z.string(), endsAt: isoDate, entries: count, winnerCount: count, url: text })).catch([]),
-  contest: z.object({ id: z.string(), name: z.string(), startsAt: isoDate, endsAt: isoDate, top: z.array(z.object({ userTag: text, total: count })).catch([]), url: text }).nullable().catch(null)
+  contest: z.object({ id: z.string(), name: z.string(), startsAt: isoDate, endsAt: isoDate, top: z.array(z.object({ userTag: text, total: count })).catch([]), url: text }).nullable().catch(null),
+  gameStatus: z.array(z.object({ id: z.string(), name: text, online: z.boolean().catch(false), players: count, maxPlayers: count })).catch([])
 })
 
 // Adresse du serveur : celle du site (panel), sinon celle figee au build. Le joueur ne la regle pas.

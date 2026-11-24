@@ -71,7 +71,13 @@ async function queryStatus(): Promise<ServerStatus> {
   if (status.online || server.host === LOCAL) { hostedHere = false; return status }
   const local = await serverStatus.query(LOCAL, server.queryPort, 800)
   hostedHere = local.online
-  return local.online ? local : status
+  if (local.online) return local
+  // Le port de requete ne repond pas (nanos ne le sert pas toujours) : on croit le panel, qui voit le serveur
+  // par le pont jeu-panel. Seulement une reponse fraiche du panel, jamais le cache hors ligne.
+  const feed = await community.feed()
+  const panel = feed.source === 'live' ? feed.data?.gameStatus.find(s => s.id === server.choice) : undefined
+  if (panel?.online) return { online: true, players: panel.players, maxPlayers: panel.maxPlayers, latency: 0, message: 'Les portes de Vinheim sont ouvertes.' }
+  return status
 }
 
 const steamRunning = (): boolean => preview ? preview !== 'problem' : detectSteamAccount()?.source === 'active'

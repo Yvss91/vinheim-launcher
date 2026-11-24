@@ -40,6 +40,11 @@ describe('flux du panel', () => {
     expect(data.bot.online).toBe(false)
   })
   it('ecarte une liste invalide', () => expect(communityDataSchema.parse({ news: [{ id: '1' }] }).news).toEqual([]))
+  it('lit l etat des serveurs vu par le pont (secours du statut), vide si absent ou invalide', () => {
+    expect(communityDataSchema.parse({ gameStatus: [{ id: 'main', name: 'Vinheim', online: true, players: 3, maxPlayers: 64 }] }).gameStatus).toEqual([{ id: 'main', name: 'Vinheim', online: true, players: 3, maxPlayers: 64 }])
+    expect(communityDataSchema.parse({}).gameStatus).toEqual([])
+    expect(communityDataSchema.parse({ gameStatus: 'x' }).gameStatus).toEqual([])
+  })
 })
 
 describe('adresse du serveur', () => {
