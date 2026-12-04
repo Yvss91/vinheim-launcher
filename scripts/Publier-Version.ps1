@@ -26,7 +26,12 @@ Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue
 $asarSize = if ($line -and $line.Line -match '\.{4}A\s+(\d+)') { [long]$Matches[1] } else { 0 }
 if ($asarSize -lt 1MB) { throw "Installateur casse : app.asar fait $asarSize octets. Ferme le launcher, relance le script." }
 Write-Host "Installateur verifie (app.asar : $([math]::Round($asarSize / 1MB, 1)) Mo)."
+# Copie au nom fixe : le site pointe une fois pour toutes sur
+# https://github.com/Yvss91/vinheim-launcher/releases/latest/download/Vinheim-Launcher-Setup.exe
+# (toujours la derniere version, rien a changer sur le site ni sur le VPS a chaque publication).
+$stable = 'dist\Vinheim-Launcher-Setup.exe'
+Copy-Item $exe $stable -Force
 # latest.yml + blockmap = ce que lisent les launchers installes pour se mettre a jour
-gh release create $tag $exe "$exe.blockmap" dist\latest.yml --repo Yvss91/vinheim-launcher --title "Vinheim Launcher $version" --notes "Mise a jour automatique pour les launchers deja installes. Nouvelle installation : telecharge le Setup.exe (SmartScreen : Informations complementaires, puis Executer quand meme)."
+gh release create $tag $exe "$exe.blockmap" dist\latest.yml $stable --repo Yvss91/vinheim-launcher --title "Vinheim Launcher $version" --notes "Mise a jour automatique pour les launchers deja installes. Nouvelle installation : telecharge le Setup.exe (SmartScreen : Informations complementaires, puis Executer quand meme)."
 if ($LASTEXITCODE -ne 0) { throw 'Echec de la release GitHub.' }
 Write-Host "Version $version publiee."

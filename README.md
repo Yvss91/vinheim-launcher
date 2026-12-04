@@ -64,6 +64,10 @@ powershell -ExecutionPolicy Bypass -File scripts\Publier-Version.ps1
 ```
 
 Le script construit l'installateur et crée la GitHub Release (`Setup.exe`, `.blockmap`, `latest.yml`) sur `Yvss91/vinheim-launcher`.
+Il y ajoute `Vinheim-Launcher-Setup.exe` (même fichier, nom fixe) : le bouton de téléchargement du site pointe sur
+`https://github.com/Yvss91/vinheim-launcher/releases/latest/download/Vinheim-Launcher-Setup.exe`, donc toujours la
+dernière version. Les launchers déjà installés lisent `latest.yml` de la dernière release et se mettent à jour seuls.
+Rien à changer sur le site ni sur le VPS à chaque version.
 Les launchers installés la trouvent seuls (`electron-updater`, `LauncherUpdateService`) au démarrage puis toutes les 4 h,
 la téléchargent en fond et l'installent à la fermeture.
 
