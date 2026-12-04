@@ -14,7 +14,11 @@ Décidés par `computeView` (`src/shared/status.ts`), affichés par `src/rendere
 3. **Problème** : la cause en mots simples et un seul bouton pour la régler (INSTALLER nanos world, OUVRIR STEAM, ou RÉESSAYER).
 
 Boutons secondaires : **Actualités** (le site, `DEFAULT_SITE_URL`), **Aide** (le Discord), **Vérifier les fichiers**
-(sha256 de toute la carte, réparation automatique). Le pied de fenêtre montre l'état du serveur (requête A2S) et la version de la carte.
+(sha256 de toute la carte, réparation automatique). Le pied de fenêtre montre l'état du serveur et la version de la carte.
+
+Statut du serveur (`queryStatus`, `src/shared/serverHealth.ts`) : à chaque ronde (toutes les 20 s), requête A2S renvoyée
+toutes les 0,7 s, requête sur `127.0.0.1` et flux du panel **en parallèle** ; « hors ligne » seulement après 3 rondes
+ratées d'affilée ou 90 s sans réponse. Chaque bascule est notée dans `logs/launcher.log`.
 
 ## Développement
 

@@ -10,6 +10,7 @@ import { LauncherUpdateService } from './services/LauncherUpdateService'
 import { MapService } from './services/MapService'
 import { Logger } from './services/Logger'
 import { ServerStatusService } from './services/ServerStatusService'
+import { pickStatus, ServerHealth } from '../shared/serverHealth'
 import { detectSteamAccount } from './services/SteamAccountService'
 import { buildServer, devPorts, SettingsService } from './services/SettingsService'
 
@@ -64,20 +65,42 @@ async function currentServer(): Promise<ResolvedServer> {
   return hostedHere && server.host !== LOCAL ? { ...server, host: LOCAL, source: 'local' } : server
 }
 
-async function queryStatus(): Promise<ServerStatus> {
-  if (preview) return PREVIEW_SERVER
+// Secours par le panel : le port de requete ne repond pas toujours (mesure du 04/12 : 0 reponse sur 60 vers le VPS),
+// le panel voit le serveur par le pont jeu-panel. Seulement une reponse du panel recue en direct il y a moins de
+// PANEL_MAX_AGE_MS, jamais le cache disque (qui peut dater de plusieurs jours).
+const PANEL_MAX_AGE_MS = 90_000
+async function panelStatus(choice: ResolvedServer['choice']): Promise<ServerStatus | null> {
+  await community.feed()
+  const panel = community.recentLive(PANEL_MAX_AGE_MS)?.gameStatus.find(s => s.id === choice)
+  return panel ? { online: panel.online, players: panel.players, maxPlayers: panel.maxPlayers, latency: 0, message: 'Les portes de Vinheim sont ouvertes.' } : null
+}
+
+// Hysteresis : « hors ligne » seulement apres 3 rondes ratees d'affilee ou 90 s sans reponse (voir shared/serverHealth.ts)
+const health = new ServerHealth()
+let statusRound: Promise<ServerStatus> | null = null
+
+async function statusRoundOnce(): Promise<ServerStatus> {
   const server = await selectedServer()
-  const status = await serverStatus.query(server.host, server.queryPort)
-  if (status.online || server.host === LOCAL) { hostedHere = false; return status }
-  const local = await serverStatus.query(LOCAL, server.queryPort, 800)
-  hostedHere = local.online
-  if (local.online) return local
-  // Le port de requete ne repond pas (nanos ne le sert pas toujours) : on croit le panel, qui voit le serveur
-  // par le pont jeu-panel. Seulement une reponse fraiche du panel, jamais le cache hors ligne.
-  const feed = await community.feed()
-  const panel = feed.source === 'live' ? feed.data?.gameStatus.find(s => s.id === server.choice) : undefined
-  if (panel?.online) return { online: true, players: panel.players, maxPlayers: panel.maxPlayers, latency: 0, message: 'Les portes de Vinheim sont ouvertes.' }
+  // Les trois sources en parallele : la ronde dure au plus le temps de la plus lente, au lieu de leur somme
+  const [remote, local, panel] = await Promise.all([
+    serverStatus.query(server.host, server.queryPort),
+    server.host === LOCAL ? Promise.resolve(null) : serverStatus.query(LOCAL, server.queryPort, 800),
+    panelStatus(server.choice)
+  ])
+  const picked = pickStatus(remote, local, panel)
+  hostedHere = picked.hostedHere
+  const { status, change } = health.update(picked.status)
+  // Chaque bascule visible est notee : de quoi diagnostiquer un « ca saute » chez un joueur a partir de son journal
+  if (change) void logger.write(change.to ? 'info' : 'warning', `Serveur ${change.to ? 'en ligne' : 'hors ligne'} (source ${picked.source}, ${change.failures} echec(s) d'affilee, ${server.host}:${server.queryPort})`)
+  else if (!picked.status.online && status.online) void logger.write('debug', `Statut serveur : ronde ratee ${health.consecutiveFailures()}, dernier statut en ligne garde`)
   return status
+}
+
+function queryStatus(): Promise<ServerStatus> {
+  if (preview) return Promise.resolve(PREVIEW_SERVER)
+  // Une seule ronde a la fois : les appels qui arrivent pendant ce temps (sondage + REESSAYER) partagent son resultat
+  statusRound ??= statusRoundOnce().finally(() => { statusRound = null })
+  return statusRound
 }
 
 const steamRunning = (): boolean => preview ? preview !== 'problem' : detectSteamAccount()?.source === 'active'
