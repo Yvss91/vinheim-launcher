@@ -24,8 +24,11 @@ describe('telechargement blinde de la map', () => {
   let behaviour: Behaviour = { chunk: 64 * 1024, delayMs: 0 }
   const requests: Array<{ url: string; range: string | undefined }> = []
   let served = 0
+  // manifeste : nombre de reponses 503 a renvoyer avant la vraie (R2 qui hoquette)
+  let manifestFailures = 0
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (req.url === '/manifest.json' && manifestFailures > 0) { manifestFailures--; res.statusCode = 503; res.end(); return }
     if (req.url === '/manifest.json' && manifest === null) { res.statusCode = 404; res.end(); return }
     if (req.url === '/manifest.json') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(manifest)); return }
     const body = files.get(req.url ?? '')
@@ -64,7 +67,7 @@ describe('telechargement blinde de la map', () => {
   const setup = async (): Promise<void> => {
     dir = await mkdtemp(path.join(tmpdir(), 'vinheim-dl-'))
     await mkdir(path.join(dir, 'game'))
-    requests.length = 0; served = 0
+    requests.length = 0; served = 0; manifestFailures = 0
     behaviour = { chunk: 64 * 1024, delayMs: 0 }
   }
   const publish = (version: string, entries: Record<string, Buffer>): void => {
@@ -251,6 +254,22 @@ describe('telechargement blinde de la map', () => {
     manifest = null
     const state = await service().check()
     expect(state.status).toBe('disabled')
+  })
+
+  it('manifeste qui hoquette (503 passager) : nouvel essai tout seul, pas de « Connexion coupee » au demarrage', async () => {
+    await setup()
+    publish('1', { 'm.pak': big('m', 1024) })
+    manifestFailures = 2
+    expect((await service().check()).status).toBe('missing')
+    expect(manifestFailures).toBe(0)
+  })
+
+  it('manifeste toujours en panne : abandon apres 3 essais avec la cause « serveur de la carte »', async () => {
+    await setup()
+    publish('1', { 'm.pak': big('m', 1024) })
+    manifestFailures = 3
+    const state = await service().check()
+    expect(state.status === 'error' && state.reason).toBe('manifest')
   })
 
   it('serveur injoignable plusieurs fois de suite : abandon propre avec la cause reseau', async () => {

@@ -32,7 +32,14 @@ export default function App(): React.JSX.Element {
     const steamTimer = setInterval(() => void refreshSteam(), 5_000)
     const serverTimer = setInterval(() => void refreshServer(), 20_000)
     const gameTimer = setInterval(() => void refreshGame(), 15_000)
-    return () => { off(); offUpdate(); clearInterval(steamTimer); clearInterval(serverTimer); clearInterval(gameTimer) }
+    // Le PC retrouve internet (wifi revenu, cable rebranche) : statut relu tout de suite, et la carte reprend seule si
+    // c'est une coupure qui l'avait arretee (sans attendre le nouvel essai automatique d'une minute)
+    const onOnline = (): void => {
+      void refreshServer()
+      void api.map.state().then(state => { if (state.status === 'error' && state.reason === 'network') void api.map.download() })
+    }
+    window.addEventListener('online', onOnline)
+    return () => { off(); offUpdate(); clearInterval(steamTimer); clearInterval(serverTimer); clearInterval(gameTimer); window.removeEventListener('online', onOnline) }
   }, [refreshGame, refreshSteam, refreshServer])
 
   const view = useMemo(() => computeView({ game, map, steamRunning, server }), [game, map, steamRunning, server])
