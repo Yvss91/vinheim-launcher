@@ -21,8 +21,13 @@ export function parseA2SInfo(body: Buffer): { name: string; map: string; players
   return { name, map, players: body[offset] ?? 0, maxPlayers: body[offset + 1] ?? 0 }
 }
 
+// UDP ne garantit rien : un seul paquet perdu (wifi, box, routeur charge) suffisait a afficher « hors ligne ».
+// La requete est donc renvoyee toutes les resendEveryMs tant qu'aucune reponse n'est arrivee (meme socket, la
+// premiere reponse gagne), dans la limite de timeoutMs.
+export const RESEND_EVERY_MS = 700
+
 export class ServerStatusService {
-  query(host: string, port: number, timeoutMs = 2_500): Promise<ServerStatus> {
+  query(host: string, port: number, timeoutMs = 2_500, resendEveryMs = RESEND_EVERY_MS): Promise<ServerStatus> {
     return new Promise(resolve => {
       const socket = dgram.createSocket('udp4')
       const started = Date.now()
@@ -32,10 +37,14 @@ export class ServerStatusService {
         if (done) return
         done = true
         clearTimeout(timer)
+        clearInterval(resend)
         try { socket.close() } catch { /* deja ferme */ }
         resolve(status)
       }
       const timer = setTimeout(() => finish(offline), timeoutMs)
+      // request = derniere requete envoyee (avec le defi du serveur s'il en a donne un)
+      let request = INFO_REQUEST
+      const resend = setInterval(() => { if (!done) socket.send(request, port, host, () => undefined) }, resendEveryMs)
       socket.on('error', () => finish(offline))
       socket.on('message', message => {
         if (message.length < 5) return
@@ -43,8 +52,8 @@ export class ServerStatusService {
         const body = message.subarray(5)
         if (type === 0x41) {
           // Defi : renvoyer la requete suivie des 4 octets recus
-          const request = Buffer.concat([INFO_REQUEST, body.subarray(0, 4)])
-          socket.send(request, port, host)
+          request = Buffer.concat([INFO_REQUEST, body.subarray(0, 4)])
+          socket.send(request, port, host, () => undefined)
           return
         }
         if (type !== 0x49) return

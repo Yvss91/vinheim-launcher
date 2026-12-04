@@ -48,6 +48,7 @@ const STAGING = '.vinheim-maj'
 const DOWNLOAD_CONCURRENCY = 8
 const MAX_SLOWDOWNS = 30
 const STAGING_SAVE_MS = 2_000
+const MANIFEST_ATTEMPTS = 3
 const DEFAULT_RETRY: RetryOptions = { attempts: 8, baseDelayMs: 2_000, maxDelayMs: 60_000, stallMs: 30_000, corruptAttempts: 3 }
 
 class CorruptError extends Error {}
@@ -99,7 +100,7 @@ export class MapService {
     this.set({ status: 'checking' })
     let raw: unknown
     try {
-      const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(15_000), cache: 'no-store' })
+      const response = await this.fetchManifest()
       // Pas encore de carte publiee sur R2 (bucket vide) : pas de telechargement, JOUER reste possible
       if (response.status === 404) {
         this.options.log('Map : aucun manifeste publie (404), telechargement de la carte desactive')
@@ -118,6 +119,24 @@ export class MapService {
     if (!parsed.ok) return this.set({ status: 'error', reason: 'manifest', message: parsed.message, folder })
     this.manifest = parsed.manifest
     return this.compare(parsed.manifest, folder)
+  }
+
+  // Manifeste : une coupure d'une seconde ou un 429/5xx passager de R2 ne doit pas afficher « Connexion coupee » au
+  // demarrage. Jusqu'a MANIFEST_ATTEMPTS essais, attente qui double (2 s, 4 s par defaut) ; 404 et 4xx repondus tels quels.
+  private async fetchManifest(): Promise<Response> {
+    for (let attempt = 1; ; attempt++) {
+      const last = attempt >= MANIFEST_ATTEMPTS
+      try {
+        const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(15_000), cache: 'no-store' })
+        if (last || !(response.status === 429 || response.status >= 500)) return response
+        this.options.log(`Map : manifeste HTTP ${response.status}, nouvel essai ${attempt + 1}/${MANIFEST_ATTEMPTS}`)
+        await response.body?.cancel().catch(() => undefined)
+      } catch (error) {
+        if (last) throw error
+        this.options.log(`Map : manifeste injoignable (${String(error)}), nouvel essai ${attempt + 1}/${MANIFEST_ATTEMPTS}`)
+      }
+      await new Promise(resolve => setTimeout(resolve, Math.min(this.retry.maxDelayMs, this.retry.baseDelayMs * 2 ** (attempt - 1))))
+    }
   }
 
   // Disque compare au manifeste : presence, taille et date de chaque fichier (une lecture chacun, en parallele)
