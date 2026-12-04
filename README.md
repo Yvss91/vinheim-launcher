@@ -1,4 +1,26 @@
-# Vinheim Launcher (mini launcher)
+# Vinheim Launcher
+
+Launcher Windows du serveur de roleplay viking **Vinheim RP** (nanos world).
+
+## Installer
+
+1. Installe **nanos world** sur Steam (gratuit). Le launcher peut aussi ouvrir l'installation Steam pour toi.
+2. Télécharge `Vinheim-Launcher-<version>-Setup.exe` dans les [Releases](../../releases/latest).
+3. Lance l'installateur.
+
+### Avertissement Windows SmartScreen
+
+L'installateur n'est pas signé : Windows affiche « Windows a protégé votre ordinateur ».
+Clique sur **Informations complémentaires**, puis sur **Exécuter quand même**.
+
+## Jouer
+
+Ouvre le launcher, puis **Jouer**. L'adresse du serveur est affichée sur l'accueil (bouton copier)
+si tu dois te connecter à la main depuis nanos world.
+
+---
+
+# Code du launcher (developpement)
 
 Petite fenêtre Windows (480 × 300) qui prépare et lance **Vinheim RP** sur nanos world. Pas de compte, pas de pages :
 le launcher met la carte à jour, vérifie que tout est prêt, puis lance le jeu connecté au serveur.
