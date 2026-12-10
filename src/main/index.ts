@@ -115,7 +115,8 @@ function onMapState(state: MapState): void {
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 480, height: 300, resizable: false, maximizable: false, fullscreenable: false, frame: false, show: false,
-    backgroundColor: '#0e0b0c', title: 'Vinheim',
+    // Transparente et sans ombre systeme : les bords dechires du cadre du kit se voient sur le bureau
+    transparent: true, backgroundColor: '#00000000', hasShadow: false, title: 'Vinheim',
     icon: path.join(__dirname, '../../resources/icon.png'),
     webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false }
   })

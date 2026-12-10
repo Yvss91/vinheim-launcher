@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GameDetection, MapState, ServerStatus, UpdateState } from '../../shared/contracts'
 import { computeView, launcherUpdateView, mapLine, serverLine } from '../../shared/status'
-import logo from './assets/vinheim-logo-rouge.png'
+import logo from './assets/kit/logo-creme.png'
 
-// Mini launcher Vinheim : une seule petite fenetre. Trois etats (mise a jour, pret, probleme), decides par
+// Mini launcher Vinheim : une seule petite fenetre transparente habillee du kit (docs/maquette-kit, choix B). Trois etats (mise a jour, pret, probleme), decides par
 // shared/status.ts. JOUER reste grise tant que la carte n'est pas complete et verifiee.
 const api = window.vinheim
 
@@ -70,68 +70,104 @@ export default function App(): React.JSX.Element {
   const mainDisabled = upd ? busy || upd.phase !== 'ready' : busy || view.phase === 'update' || view.phase === 'checking'
   const open = (url: string | undefined): void => { if (url) void api.links.open(url) }
   // Verification complete a la demande : seulement quand la carte est installee et que rien d'autre ne tourne
-  const canVerify = map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt')
+  const canVerify = !upd && (map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt'))
+  const verify = (): void => { if (canVerify) void api.map.verify() }
+
+  // Raccourcis : Entree = gros bouton, V = verifier les fichiers. Entree sur un bouton qui a le focus reste a ce bouton.
+  const keys = useRef({ main: onMain, verify, mainDisabled })
+  keys.current = { main: onMain, verify, mainDisabled }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) { if (!keys.current.mainDisabled) void keys.current.main() }
+      else if (event.key === 'v' || event.key === 'V') keys.current.verify()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Bandeau titre : l'etat courant en majuscules
+  const title = upd ? 'MISE À JOUR DU LAUNCHER' : view.phase === 'problem' ? view.title.toUpperCase() : view.phase === 'ready' ? 'PRÊT À JOUER' : mapTitle(map)
+  const version = 'version' in map && map.version ? `Carte v${map.version}` : ''
+  const retrying = map.status === 'downloading' && Boolean(map.retryInSeconds)
+
+  let panel: React.JSX.Element
+  if (upd?.phase === 'downloading') {
+    panel = progress(upd.line, null, upd.percent, 'le launcher redémarre juste après')
+  } else if (upd) {
+    panel = message(upd.line, upd.sub)
+  } else if (view.phase === 'update') {
+    const pause = view.canPause ? <button className="key" onClick={() => void (view.paused ? api.map.download() : api.map.pause())}>{view.paused ? 'REPRENDRE' : 'PAUSE'}</button> : null
+    panel = progress(retrying || !version ? view.line : version, pause, view.percent, view.detail)
+  } else if (view.phase === 'problem') {
+    panel = message(view.solution)
+  } else if (view.phase === 'ready') {
+    panel = message(notice ?? 'Carte à jour', serverLine(server), Boolean(server?.online))
+  } else {
+    panel = message(view.line)
+  }
 
   return (
-    <div className="mini">
-      <header className="bar">
-        <span className="bar-title">Vinheim</span>
-        <button className="bar-btn" aria-label="Réduire" onClick={() => void api.window.minimize()}>—</button>
-        <button className="bar-btn" aria-label="Fermer" onClick={() => void api.window.close()}>✕</button>
-      </header>
-
-      <img className="logo" src={logo} alt="Vinheim" draggable={false} />
-
-      <section className="state" aria-live="polite">
-        {upd ? (
-          <>
-            <p className="state-title">{upd.line}</p>
-            {upd.phase === 'downloading' ? (
-              <>
-                <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={upd.percent}>
-                  <div className="progress-fill" style={{ width: `${upd.percent}%` }} />
-                </div>
-                <p className="state-sub">{upd.percent} % · le launcher te proposera de redémarrer juste après</p>
-              </>
-            ) : (
-              <p className="state-sub">{upd.sub}</p>
-            )}
-          </>
-        ) : view.phase === 'problem' ? (
-          <>
-            <p className="state-title">{view.title}</p>
-            <p className="state-sub">{view.solution}</p>
-          </>
-        ) : view.phase === 'update' ? (
-          <>
-            <div className="state-row">
-              <p className="state-line">{view.line}</p>
-              {view.canPause && <button className="link" onClick={() => void (view.paused ? api.map.download() : api.map.pause())}>{view.paused ? 'Reprendre' : 'Pause'}</button>}
-            </div>
-            <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={view.percent ?? 0}>
-              <div className="progress-fill" style={{ width: `${view.percent ?? 0}%` }} />
-            </div>
-            <p className="state-sub">{view.percent !== null ? `${view.percent} % · ` : ''}{view.detail}</p>
-          </>
-        ) : (
-          <p className="state-line">{notice ?? view.line}</p>
-        )}
-      </section>
-
-      <div className="actions">
-        <button className="play" disabled={mainDisabled} onClick={() => void onMain()}>{mainLabel}</button>
-        {/* Aide = le Discord (salon d'aide si configure) : un seul bouton */}
-        <button className="small" onClick={() => open(links?.site)} disabled={!links}>Actualités</button>
-        <button className="small" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
+    <div className="win">
+      <div className="ab fr" />
+      <div className="wc">
+        <button aria-label="Réduire" onClick={() => void api.window.minimize()}>—</button>
+        <button aria-label="Fermer" onClick={() => void api.window.close()}>✕</button>
       </div>
+      <div className={title.length > 26 ? 'ab ti long' : 'ab ti'}>{title}</div>
 
-      <footer className="foot">
-        <span className={server?.online ? 'foot-server on' : 'foot-server'}>{serverLine(server)}</span>
-        <span className="foot-right">
-          {canVerify && <button className="foot-link" onClick={() => void api.map.verify()}>Vérifier les fichiers</button>}
+      <section className="ab in" aria-live="polite">{panel}</section>
+
+      <button className={mainLabel.length > 6 ? 'ab bt b1 long' : 'ab bt b1'} disabled={mainDisabled} onClick={() => void onMain()}>
+        {mainLabel}<span className="key">ENTRÉE</span>
+      </button>
+      {/* Aide = le Discord (salon d'aide si configure) */}
+      <button className="ab bt b2" onClick={() => open(links?.site)} disabled={!links}>Actualités</button>
+      <button className="ab bt b3" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
+
+      <footer className="ab ft">
+        {/* Pret : le serveur est deja dans le panneau */}
+        <span>{!upd && view.phase === 'ready' ? '' : <span className={server?.online ? 'on' : undefined}>{serverLine(server)}</span>}</span>
+        <span className="r">
+          {canVerify && <><button className="u" onClick={verify}><span className="key">V</span>Vérifier les fichiers</button><span>·</span></>}
           <span>{mapLine(map)}</span>
         </span>
       </footer>
     </div>
   )
+}
+
+function message(text: string, sub?: string, online = false): React.JSX.Element {
+  return (
+    <>
+      <img className="logo" src={logo} alt="Vinheim" draggable={false} />
+      <p className="m">{text}</p>
+      {sub && <p className={online ? 'sub on' : 'sub'}>{sub}</p>}
+    </>
+  )
+}
+
+function progress(label: string, action: React.JSX.Element | null, percent: number | null, detail: string): React.JSX.Element {
+  const value = percent ?? 0
+  return (
+    <>
+      <img className="logo small" src={logo} alt="Vinheim" draggable={false} />
+      <div className="prog">
+        <div className="prow head"><span className="m">{label}</span>{action}</div>
+        <div className="trk" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}><i style={{ width: `${value}%` }} /></div>
+        <div className="prow"><span>{percent !== null ? `${percent} %` : ''}</span><span>{detail}</span></div>
+      </div>
+    </>
+  )
+}
+
+// Titre court de la carte pendant une mise a jour (la ligne detaillee va dans le panneau)
+function mapTitle(map: MapState): string {
+  switch (map.status) {
+    case 'downloading': return map.retryInSeconds ? 'CONNEXION COUPÉE' : 'MISE À JOUR DE LA CARTE'
+    case 'paused': return 'TÉLÉCHARGEMENT EN PAUSE'
+    case 'scanning': case 'checking': return 'VÉRIFICATION DE LA CARTE'
+    case 'verifying': return 'INSTALLATION DE LA CARTE'
+    default: return 'MISE À JOUR DE LA CARTE'
+  }
 }

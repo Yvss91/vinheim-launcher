@@ -1,54 +1,58 @@
-/* Mini launcher Vinheim : une fenetre de 480 x 300, sombre et sobre. Rouge officiel #a81e24, Anton pour le bouton,
-   Barlow pour le texte. Boutons plats, pas de verre, pas d'effet au survol, pas d'icone inventee. */
-@font-face { font-family: "Vinheim Anton"; font-weight: 400; font-display: block; src: url("../assets/fonts/anton-latin-400-normal.woff2") format("woff2"); }
-@font-face { font-family: "Vinheim Barlow"; font-weight: 600; font-display: block; src: url("../assets/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
-@font-face { font-family: "Vinheim Barlow"; font-weight: 700; font-display: block; src: url("../assets/fonts/barlow-semi-condensed-latin-700-normal.woff2") format("woff2"); }
+/* Mini launcher Vinheim : fenetre transparente de 480 x 300 habillee du kit (cadre aux bords dechires, bandeau titre,
+   panneau interieur, boutons graves), logo creme, EB Garamond. Repris de docs/maquette-kit (choix B).
+   Pas d'effet au survol, pas d'icone inventee. */
+@font-face { font-family: "Vinheim Garamond"; font-weight: 500; font-display: block; src: url("../assets/fonts/eb-garamond-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Vinheim Garamond"; font-weight: 600; font-display: block; src: url("../assets/fonts/eb-garamond-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Vinheim Garamond"; font-weight: 700; font-display: block; src: url("../assets/fonts/eb-garamond-latin-700-normal.woff2") format("woff2"); }
 
 :root {
   color-scheme: dark;
-  --ink: #0e0b0c; --plate: #181314; --plate2: #231c1d; --line: rgba(236, 227, 211, .1);
-  --bone: #ece3d3; --bone2: #b9ac98; --dim: #7c7064;
-  --red: #a81e24; --ok: #8fc18a;
-  --text: "Vinheim Barlow", "Segoe UI", sans-serif;
-  --title: "Vinheim Anton", Impact, sans-serif;
-  font-family: var(--text); font-weight: 600; font-size: 14px; color: var(--bone); background: var(--ink); font-synthesis: none;
+  --g: "Vinheim Garamond", Georgia, serif;
+  font-family: var(--g); font-weight: 500; color: #e9dcc4; font-synthesis: none;
 }
-*, *::before, *::after { box-sizing: border-box; }
-html, body, #root { height: 100%; }
-body { margin: 0; overflow: hidden; background: var(--ink); user-select: none; }
-button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #root { width: 480px; height: 300px; overflow: hidden; background: transparent; }
+body { user-select: none; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
 button:disabled { cursor: default; }
-button:focus-visible { outline: 1px solid var(--bone2); outline-offset: 2px; }
-p { margin: 0; }
+button:focus-visible { outline: 1px solid #a99f8b; outline-offset: 2px; }
 
-.mini { height: 100%; display: flex; flex-direction: column; padding: 0 24px; }
+.win { position: relative; width: 480px; height: 300px; }
+.ab { position: absolute; background-size: 100% 100%; background-repeat: no-repeat; }
+.fr { left: 0; top: 0; width: 480px; height: 300px; background-image: url("../assets/kit/fenetre.webp"); }
 
-.bar { -webkit-app-region: drag; display: flex; align-items: center; gap: 4px; height: 28px; margin: 0 -24px; padding: 0 6px 0 12px; }
-.bar-title { flex: 1; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
-.bar-btn { -webkit-app-region: no-drag; width: 28px; height: 24px; font-size: 12px; color: var(--bone2); }
+/* Bandeau titre = etat courant en majuscules, et zone pour deplacer la fenetre */
+.ti { left: 14px; top: 12px; width: 452px; height: 30px; background-image: url("../assets/kit/titre.webp"); display: grid; place-items: center; font: 600 17px var(--g); letter-spacing: 3.5px; color: #eadbc1; white-space: nowrap; overflow: hidden; -webkit-app-region: drag; }
+.ti.long { font-size: 14.5px; letter-spacing: 2.5px; }
+.wc { position: absolute; right: 12px; top: 0; display: flex; gap: 4px; font: 500 12px var(--g); color: #9a917f; -webkit-app-region: no-drag; z-index: 2; }
+.wc button { padding: 0 4px; line-height: 14px; }
 
-.logo { display: block; height: 62px; width: auto; margin: 4px auto 14px; }
+/* Panneau interieur : logo + message, ou progression */
+.in { left: 14px; top: 50px; width: 452px; height: 156px; background-image: url("../assets/kit/fenetre-dedans.webp"); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 26px; text-align: center; }
+.logo { height: 108px; margin: -14px 0 -12px; }
+.logo.small { height: 84px; margin: -14px 0 -8px; }
+.m { font: 600 15.5px var(--g); color: #eadbc1; line-height: 1.35; }
+.sub { font: 500 13px var(--g); color: #a99f8b; margin-top: 3px; }
+.on { color: #9fbf8a; }
+.prog { width: 100%; margin-top: 6px; }
+.prow { display: flex; justify-content: space-between; align-items: center; gap: 12px; font: 500 12.5px var(--g); color: #a99f8b; margin-top: 5px; }
+.prow.head { margin: 0 0 6px; }
+.prow .m { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.trk { height: 5px; border-radius: 3px; background: #3b3b46; position: relative; box-shadow: inset 0 1px 1px rgba(0, 0, 0, .5); }
+.trk i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: #efe3cc; box-shadow: 0 0 6px rgba(239, 227, 204, .45); }
+.key { display: inline-grid; place-items: center; height: 20px; padding: 0 10px; background: url("../assets/kit/touche-bouton.webp") center / 100% 100%; font: 500 11px var(--g); letter-spacing: 1.5px; color: #b9ae98; flex: none; }
 
-.state { min-height: 58px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
-.state-row { display: flex; align-items: baseline; gap: 12px; }
-.state-line { flex: 1; font-size: 15px; font-weight: 700; text-align: left; }
-.state > .state-line { text-align: center; }
-.state-title { font-size: 15px; font-weight: 700; color: var(--bone); text-align: center; }
-.state-sub { font-size: 12.5px; color: var(--bone2); text-align: center; }
-.state-row + .progress + .state-sub { text-align: left; }
-.link { font-size: 12.5px; font-weight: 700; color: var(--bone2); text-decoration: underline; text-underline-offset: 3px; }
+/* Boutons : action principale (touche ENTREE dessous), Actualites, Aide */
+.bt { top: 212px; height: 46px; display: grid; place-items: center; font: 600 15px var(--g); letter-spacing: 1.5px; color: #eadbc1; padding-bottom: 2px; }
+.b1 { left: 10px; width: 200px; background-image: url("../assets/kit/bouton-fenetre.webp"); height: 55px; padding-bottom: 12px; font-size: 16px; letter-spacing: 3px; }
+.b1.long { font-size: 13.5px; letter-spacing: 2px; }
+.b1 .key { position: absolute; left: 50%; bottom: -1px; transform: translateX(-50%); height: 17px; font-size: 10px; background: none; }
+.b2 { left: 214px; width: 126px; background-image: url("../assets/kit/bouton.webp"); }
+.b3 { left: 344px; width: 126px; background-image: url("../assets/kit/bouton.webp"); }
+.bt:disabled { opacity: .45; }
 
-.progress { height: 4px; background: var(--plate2); }
-.progress-fill { height: 100%; background: var(--red); }
-
-.actions { display: flex; gap: 8px; margin-top: 14px; }
-.play { flex: 1; height: 46px; background: var(--red); color: var(--bone); font-family: var(--title); font-size: 21px; letter-spacing: .08em; }
-.play:disabled { background: var(--plate2); color: var(--dim); }
-.small { width: 76px; height: 46px; background: var(--plate); border: 1px solid var(--line); font-size: 13px; color: var(--bone2); }
-.small:disabled { color: var(--dim); }
-
-.foot { margin-top: auto; display: flex; justify-content: space-between; height: 30px; align-items: center; font-size: 11.5px; color: var(--dim); border-top: 1px solid var(--line); margin-left: -24px; margin-right: -24px; padding: 0 24px; }
-.foot-server.on { color: var(--ok); }
-.foot-right { display: flex; align-items: center; gap: 12px; }
-.foot-link { font-size: 11.5px; color: var(--dim); text-decoration: underline; text-underline-offset: 3px; }
-.small { width: 86px; }
+/* Pied : serveur a gauche, verification et version de la carte a droite */
+.ft { left: 26px; right: 26px; top: 272px; display: flex; justify-content: space-between; font: 500 11.5px var(--g); color: #cfc4ae; text-shadow: 0 1px 3px #000; }
+.ft .r { display: flex; gap: 8px; align-items: center; }
+.u { display: inline-flex; gap: 5px; align-items: center; font: inherit; color: inherit; }
+.u .key { height: 17px; font-size: 10px; }
