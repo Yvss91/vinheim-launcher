@@ -4,8 +4,9 @@ import { mkdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/pr
 import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
-import type { MapManifest, MapManifestFile, MapProblem, MapState } from '../../shared/contracts'
+import type { MapManifest, MapManifestFile, MapProblem, MapRetryReason, MapState } from '../../shared/contracts'
 import { emptyMapRecord, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, type LocalMapRecord } from '../../shared/map'
+import { backoffMs, parseRetryAfter, RequestPacer, requestsPerSecondFor, sleep } from './requestPacer'
 
 // Telechargement de la map de Vinheim (Cloudflare R2) dans <nanos world>/Assets, avec garde-fous :
 // - tout arrive d'abord dans <nanos world>/.vinheim-maj (meme disque) : l'ancienne carte reste en place et jouable
@@ -13,11 +14,13 @@ import { emptyMapRecord, localMapRecordSchema, mapStatus, parseMapManifest, plan
 // - chaque fichier s'ecrit en .part ; une coupure, une pause ou un redemarrage du PC reprend au meme octet
 //   (requete HTTP « Range »), sans retelecharger ce qui est deja la ;
 // - chaque fichier est verifie (taille + sha256 du manifeste) ; abime -> efface et retelecharge tout seul ;
-// - coupure reseau ou serveur lent : nouveaux essais automatiques avec une attente qui grandit ;
+// - coupure reseau ou serveur en panne : nouveaux essais automatiques avec une attente qui grandit (et un peu de hasard) ;
+//   un fichier qui echoue a tous ses essais passe en fin de liste, les autres continuent ;
+// - requetes cadencees (requestPacer.ts) : rester sous la limite de Cloudflare au lieu de se faire refuser ;
 // - place sur le disque verifiee avant de commencer ; disque plein -> on dit combien liberer.
 
 type RetryOptions = {
-  // essais par fichier en cas de coupure reseau, attente entre deux (doublee a chaque fois, plafonnee)
+  // essais par fichier SANS AUCUN octet de plus (coupure, 403, 5xx), attente entre deux (doublee, plafonnee, part de hasard)
   attempts: number
   baseDelayMs: number
   maxDelayMs: number
@@ -34,6 +37,10 @@ type Options = {
   emit(state: MapState): void
   log(message: string): void
   retry?: Partial<RetryOptions>
+  // envoye au serveur de la carte avec chaque requete
+  userAgent?: string
+  // cadence maximale ; par defaut selon l'adresse des fichiers
+  requestsPerSecond?: number
   // place libre (octets) sur le disque du dossier ; remplacable dans les tests
   freeSpace?(folder: string): Promise<number | null>
   // tests seulement : redirige l'adresse d'un fichier (le manifeste exige https, les tests servent en http local)
@@ -44,21 +51,41 @@ const PROGRESS_EVERY_MS = 250
 const SPEED_WINDOW_MS = 5_000
 const DISK_MARGIN = 256 * 1024 * 1024
 const STAGING = '.vinheim-maj'
-// 8 a la fois : assez pour remplir une fibre, sans declencher la limite de l'adresse publique r2.dev (erreur 1015)
-const DOWNLOAD_CONCURRENCY = 8
-const MAX_SLOWDOWNS = 30
+// 6 a la fois : remplit une fibre. La limite de r2.dev porte sur le nombre de requetes, tenue par RequestPacer.
+const DOWNLOAD_CONCURRENCY = 6
+// passages d'un fichier dans la liste (avec tous ses essais a chaque fois) avant de le declarer perdu
+const FILE_ROUNDS = 3
+// serveur qui ne fait que refuser (429) pendant tout ce temps, sans un seul octet : on arrete
+const BUSY_GIVE_UP_MS = 30 * 60_000
+const MAX_RETRY_AFTER_MS = 10 * 60_000
 const STAGING_SAVE_MS = 2_000
 const MANIFEST_ATTEMPTS = 3
-const DEFAULT_RETRY: RetryOptions = { attempts: 8, baseDelayMs: 2_000, maxDelayMs: 60_000, stallMs: 30_000, corruptAttempts: 3 }
+const MANIFEST_BUSY_ATTEMPTS = 8
+const DEFAULT_RETRY: RetryOptions = { attempts: 10, baseDelayMs: 2_000, maxDelayMs: 60_000, stallMs: 30_000, corruptAttempts: 3 }
+const DEFAULT_USER_AGENT = 'VinheimLauncher'
 
 class CorruptError extends Error {}
 class DiskFullError extends Error { constructor(public needBytes: number) { super('Disque plein') } }
-// Serveur qui demande de ralentir (HTTP 429/503, limite de Cloudflare) : on attend, sans compter un echec reseau
+// Serveur qui demande de ralentir (429, limite de Cloudflare) : tout le monde attend, sans compter un echec
 class SlowDownError extends Error { constructor(public waitMs: number | null) { super('Serveur occupé (HTTP 429)') } }
+// Reponse d'erreur du serveur : internet marche, c'est le serveur de la carte qui ne va pas
+class HttpError extends Error { constructor(public status: number, public waitMs: number | null) { super(`HTTP ${status}`) } }
 class GiveUpError extends Error { constructor(public reason: MapProblem, message: string) { super(message) } }
 
 // Etat du dossier de transit : version visee et fichiers deja telecharges ET verifies
 type StagingRecord = { version: string; files: Record<string, { size: number; sha256: string }> }
+
+// Suivi d'un telechargement, partage par toutes les connexions
+type Transfer = {
+  signal: AbortSignal
+  pacer: RequestPacer
+  // dernier octet recu, tous fichiers confondus : dit si internet et le serveur marchent
+  lastByteAt: number
+  onBytes(bytes: number): void
+  onLost(bytes: number): void
+  // ce fichier attend un nouvel essai jusqu'a until ; undefined = il repart
+  onWait(wait: { until: number; reason: MapRetryReason } | undefined): void
+}
 
 export class MapService {
   private state: MapState
@@ -121,21 +148,26 @@ export class MapService {
     return this.compare(parsed.manifest, folder)
   }
 
-  // Manifeste : une coupure d'une seconde ou un 429/5xx passager de R2 ne doit pas afficher « Connexion coupee » au
-  // demarrage. Jusqu'a MANIFEST_ATTEMPTS essais, attente qui double (2 s, 4 s par defaut) ; 404 et 4xx repondus tels quels.
+  private userAgent(): string { return this.options.userAgent ?? DEFAULT_USER_AGENT }
+
+  // Manifeste : une coupure d'une seconde, un 429 ou un 5xx passager ne doit pas afficher d'erreur au demarrage.
+  // MANIFEST_ATTEMPTS essais (plus si le serveur demande juste de ralentir) ; 404 et autres 4xx rendus tels quels.
   private async fetchManifest(): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
-      const last = attempt >= MANIFEST_ATTEMPTS
+      let retryAfter: number | null = null
       try {
-        const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(15_000), cache: 'no-store' })
-        if (last || !(response.status === 429 || response.status >= 500)) return response
-        this.options.log(`Map : manifeste HTTP ${response.status}, nouvel essai ${attempt + 1}/${MANIFEST_ATTEMPTS}`)
+        const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(15_000), cache: 'no-store', headers: { 'User-Agent': this.userAgent() } })
+        const attempts = response.status === 429 ? MANIFEST_BUSY_ATTEMPTS : MANIFEST_ATTEMPTS
+        if (attempt >= attempts || !isTransient(response.status)) return response
+        retryAfter = retryAfterOf(response.headers.get('retry-after'))
+        this.options.log(`Map : manifeste HTTP ${response.status}, nouvel essai ${attempt + 1}/${attempts}`)
         await response.body?.cancel().catch(() => undefined)
       } catch (error) {
-        if (last) throw error
+        if (attempt >= MANIFEST_ATTEMPTS) throw error
         this.options.log(`Map : manifeste injoignable (${String(error)}), nouvel essai ${attempt + 1}/${MANIFEST_ATTEMPTS}`)
       }
-      await new Promise(resolve => setTimeout(resolve, Math.min(this.retry.maxDelayMs, this.retry.baseDelayMs * 2 ** (attempt - 1))))
+      const wait = backoffMs(attempt, this.retry.baseDelayMs, this.retry.maxDelayMs, retryAfter)
+      await new Promise(resolve => setTimeout(resolve, wait))
     }
   }
 
@@ -252,7 +284,19 @@ export class MapService {
     let done = plan.files.reduce((sum, file) => sum + (isStaged(file) ? file.size : Math.min(file.size, statOf(`${stagedPath(file)}.part`)?.size ?? 0)), 0)
     const samples: Array<[number, number]> = [[Date.now(), done]]
     let lastEmit = 0
-    let retryIn: number | undefined
+    // Connexions en attente d'un nouvel essai. On ne l'affiche que si PLUS RIEN n'avance : une connexion qui attend
+    // pendant que les autres telechargent n'est pas une coupure.
+    const waits = new Map<number, { until: number; reason: MapRetryReason }>()
+    let active = 0
+    let transfer: Omit<Transfer, 'onWait'> | null = null
+    const waiting = (): { retryInSeconds: number; retryReason: MapRetryReason } | null => {
+      // attente commune demandee par le serveur (429), une fois les fichiers deja en route termines
+      const pausedFor = (transfer?.pacer.pausedUntil() ?? 0) - Date.now()
+      if (transfer && pausedFor > 0 && Date.now() - transfer.lastByteAt >= 1_000) return { retryInSeconds: Math.ceil(pausedFor / 1000), retryReason: 'busy' }
+      if (!waits.size || waits.size < active) return null
+      const first = [...waits.values()].reduce((a, b) => b.until < a.until ? b : a)
+      return { retryInSeconds: Math.max(1, Math.ceil((first.until - Date.now()) / 1000)), retryReason: first.reason }
+    }
     const speed = (): number => {
       const now = Date.now()
       while (samples.length > 2 && now - samples[0]![0] > SPEED_WINDOW_MS) samples.shift()
@@ -264,8 +308,10 @@ export class MapService {
       if (!force && now - lastEmit < PROGRESS_EVERY_MS) return
       lastEmit = now
       samples.push([now, done])
-      this.set({ status: 'downloading', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: retryIn ? 0 : speed(), ...(retryIn ? { retryInSeconds: retryIn } : {}) })
+      const wait = waiting()
+      this.set({ status: 'downloading', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: wait ? 0 : speed(), ...wait })
     }
+    let ticker: NodeJS.Timeout | undefined
 
     try {
       // Place sur le disque : ce qui reste a telecharger + une marge
@@ -280,41 +326,70 @@ export class MapService {
         if (!target.startsWith(path.join(folder, 'Assets') + path.sep)) throw new GiveUpError('manifest', `Chemin refusé : ${file.path}`)
       }
       // Plusieurs fichiers a la fois : la carte compte des milliers de petits fichiers, un par un chaque requete
-      // coute un aller-retour reseau et le debit s'effondre. Le premier echec arrete les autres connexions.
+      // coute un aller-retour reseau et le debit s'effondre.
       // les plus gros d abord : ils partent tous en parallele des le debut, les petits remplissent les trous (sinon
       // la fin du telechargement se joue sur un ou deux gros fichiers, a la vitesse d une seule connexion)
       const todo = plan.files.filter(file => !isStaged(file)).sort((a, b) => b.size - a.size)
+      const rate = this.options.requestsPerSecond ?? Math.min(...new Set(todo.map(file => requestsPerSecondFor(file.url))), Infinity)
       const workers = new AbortController()
       const onPause = (): void => workers.abort()
       controller.signal.addEventListener('abort', onPause, { once: true })
+      if (controller.signal.aborted) workers.abort()
+      const shared: Omit<Transfer, 'onWait'> = {
+        signal: workers.signal, pacer: new RequestPacer(rate, this.retry.baseDelayMs, this.retry.maxDelayMs), lastByteAt: Date.now(),
+        onBytes: bytes => { shared.lastByteAt = Date.now(); done += bytes; progress() }, onLost: lost => { done -= lost }
+      }
+      transfer = shared
+      const rounds = new Map<string, number>()
       let failure: unknown = null
+      let saving: Promise<void> | null = null
       let saved = Date.now()
       let next = 0
-      try {
-        await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, todo.length) }, async () => {
-          while (next < todo.length && !workers.signal.aborted) {
-            const file = todo[next++]!
-            const destination = stagedPath(file)
-            try {
-              await mkdir(path.dirname(destination), { recursive: true })
-              await this.fetchWithRetry(file, destination, workers.signal, bytes => { done += bytes; progress() }, seconds => { retryIn = seconds; progress(true) }, lost => { done -= lost })
-            } catch (error) {
-              if (!failure) failure = error
-              workers.abort()
-              return
-            }
-            retryIn = undefined
-            stage.files[file.path] = { size: file.size, sha256: file.sha256 }
-            // etat du transit ecrit par paquets (pas a chaque petit fichier) : une coupure ne perd que quelques secondes
-            if (Date.now() - saved >= STAGING_SAVE_MS) { saved = Date.now(); await writeJson(stagingFile, stage) }
+      // compte a rebours et vitesse a jour meme quand aucun octet n'arrive
+      ticker = setInterval(() => progress(), 1_000)
+      const work = async (id: number): Promise<void> => {
+        while (next < todo.length && !workers.signal.aborted) {
+          const file = todo[next++]!
+          const destination = stagedPath(file)
+          const startedAt = Date.now()
+          try {
+            await mkdir(path.dirname(destination), { recursive: true })
+            await this.fetchWithRetry(file, destination, { ...shared, get lastByteAt() { return shared.lastByteAt }, onWait: wait => {
+              if (wait) waits.set(id, wait); else waits.delete(id)
+              progress(true)
+            } })
+          } catch (error) {
+            waits.delete(id)
+            if (workers.signal.aborted) return
+            // Les autres fichiers arrivent encore : celui-ci repasse en fin de liste (son .part est garde), rien ne s'arrete.
+            // Plus rien n'arrive du tout, ou disque plein : inutile d'insister sur les milliers de fichiers suivants.
+            const alive = shared.lastByteAt > startedAt && Date.now() - shared.lastByteAt < this.retry.maxDelayMs + this.retry.stallMs
+            if (!(error instanceof GiveUpError) || !alive) { failure = error; workers.abort(); return }
+            // abime a chaque essai : le retelecharger encore ne changera rien
+            if (error.reason === 'corrupt') { failure ??= error; continue }
+            const round = (rounds.get(file.path) ?? 1) + 1
+            rounds.set(file.path, round)
+            if (round <= FILE_ROUNDS) { this.options.log(`Map : ${file.path} remis en fin de liste (passage ${round}/${FILE_ROUNDS}).`); todo.push(file) }
+            else failure ??= error
+            continue
           }
-        }))
+          stage.files[file.path] = { size: file.size, sha256: file.sha256 }
+          // etat du transit ecrit par paquets (pas a chaque petit fichier) : une coupure ne perd que quelques secondes.
+          // Une ecriture ratee (antivirus qui tient le fichier) n'arrete rien : la suivante la remplace.
+          if (!saving && Date.now() - saved >= STAGING_SAVE_MS) saving = writeJson(stagingFile, stage).catch(() => undefined).finally(() => { saved = Date.now(); saving = null })
+        }
+      }
+      try {
+        active = Math.min(DOWNLOAD_CONCURRENCY, todo.length)
+        await Promise.all(Array.from({ length: active }, (_, id) => work(id).finally(() => { active-- })))
       } finally {
         controller.signal.removeEventListener('abort', onPause)
+        await saving
         await writeJson(stagingFile, stage).catch(() => undefined)
       }
       if (failure) throw failure
       if (controller.signal.aborted) throw new Error('pause')
+      clearInterval(ticker)
 
       // Tout est la et verifie : bascule de l'ancienne carte vers la nouvelle
       this.set({ status: 'verifying', ...base })
@@ -346,45 +421,65 @@ export class MapService {
       if (error instanceof DiskFullError) return this.set({ status: 'error', reason: 'disk', needBytes: error.needBytes, message: 'Pas assez de place sur le disque.', folder })
       if (error instanceof GiveUpError) return this.set({ status: 'error', reason: error.reason, message: error.message, folder })
       return this.set({ status: 'error', reason: 'network', message: 'Vérifie ta connexion internet.', folder })
-    } finally { this.abort = null }
+    } finally { clearInterval(ticker); this.abort = null }
   }
 
   // Un fichier, avec nouveaux essais : coupure -> attente croissante puis reprise au meme octet ; abime -> on recommence
-  private async fetchWithRetry(file: MapManifestFile, destination: string, signal: AbortSignal, onBytes: (bytes: number) => void, onWait: (seconds: number | undefined) => void, onLost: (bytes: number) => void): Promise<void> {
-    let networkFails = 0
+  private async fetchWithRetry(file: MapManifestFile, destination: string, transfer: Transfer): Promise<void> {
+    const { signal, pacer } = transfer
+    const target = this.options.fileUrl ? { ...file, url: this.options.fileUrl(file.url) } : file
+    const began = Date.now()
+    let fails = 0
     let corruptFails = 0
-    let slowDowns = 0
+    let best = statOf(`${destination}.part`)?.size ?? 0
     for (;;) {
+      let sentAt = 0
       try {
-        await fetchResumable(this.options.fileUrl ? { ...file, url: this.options.fileUrl(file.url) } : file, destination, signal, onBytes, onLost, this.retry.stallMs)
-        onWait(undefined)
+        await fetchResumable(target, destination, this.retry.stallMs, this.userAgent(), transfer, async () => { sentAt = await pacer.turn(signal) })
         return
       } catch (error) {
         if (signal.aborted) throw error
         if (isDiskFull(error)) throw new DiskFullError(file.size)
         if (error instanceof CorruptError) {
           corruptFails++
+          best = 0
           this.options.log(`Map : ${file.path} abîmé (${corruptFails}/${this.retry.corruptAttempts}), retéléchargement.`)
           if (corruptFails >= this.retry.corruptAttempts) throw new GiveUpError('corrupt', `Le fichier ${file.path} arrive abîmé à chaque fois. Réessaie plus tard.`)
           continue
         }
-        if (error instanceof SlowDownError && slowDowns < MAX_SLOWDOWNS) {
-          slowDowns++
-          const wait = Math.min(this.retry.maxDelayMs, error.waitMs ?? this.retry.baseDelayMs * 2 ** Math.min(slowDowns - 1, 5))
-          this.options.log(`Map : serveur occupé sur ${file.path}, nouvel essai dans ${Math.round(wait / 1000)} s.`)
-          onWait(Math.max(1, Math.round(wait / 1000)))
-          await sleep(wait, signal)
+        if (error instanceof SlowDownError) {
+          const wait = pacer.slowDown(sentAt, error.waitMs)
+          if (wait !== null) this.options.log(`Map : le serveur demande de ralentir (HTTP 429), reprise dans ${Math.round(wait / 1000)} s à ${Math.round(pacer.perSecond())} requêtes/s.`)
+          if (Date.now() - Math.max(began, transfer.lastByteAt) > BUSY_GIVE_UP_MS) throw new GiveUpError('manifest', 'Le serveur de la carte est surchargé. Réessaie dans quelques minutes.')
           continue
         }
-        networkFails++
-        if (networkFails >= this.retry.attempts) throw new GiveUpError('network', 'Vérifie ta connexion internet.')
-        const delay = Math.min(this.retry.maxDelayMs, this.retry.baseDelayMs * 2 ** (networkFails - 1))
-        this.options.log(`Map : coupure sur ${file.path} (${String(error)}), nouvel essai ${networkFails + 1}/${this.retry.attempts} dans ${Math.round(delay / 1000)} s.`)
-        onWait(Math.max(1, Math.round(delay / 1000)))
+        // Des octets de plus qu'a l'essai precedent : la connexion marche, le compteur d'echecs repart de zero
+        const size = statOf(`${destination}.part`)?.size ?? 0
+        if (size > best) { best = size; fails = 0 }
+        fails++
+        const http = error instanceof HttpError ? error : null
+        // reponse definitive (404...) : quelques essais suffisent
+        const attempts = http && !isTransient(http.status) ? Math.min(3, this.retry.attempts) : this.retry.attempts
+        if (fails >= attempts) {
+          this.options.log(`Map : ${file.path} abandonné après ${fails} essais (${String(error)}).`)
+          throw http ? new GiveUpError('manifest', `Le serveur de la carte ne répond pas correctement (HTTP ${http.status}).`) : new GiveUpError('network', 'Vérifie ta connexion internet.')
+        }
+        const delay = backoffMs(fails, this.retry.baseDelayMs, this.retry.maxDelayMs, http?.waitMs ?? null)
+        this.options.log(`Map : essai raté sur ${file.path} (${String(error)}), nouvel essai ${fails + 1}/${attempts} dans ${Math.round(delay / 1000)} s.`)
+        transfer.onWait({ until: Date.now() + delay, reason: http ? 'busy' : 'network' })
         await sleep(delay, signal)
+        transfer.onWait(undefined)
       }
     }
   }
+}
+
+// Erreurs HTTP qui passent d'elles-memes : 403 (r2.dev filtre parfois), 408, 425, 429 et 5xx
+function isTransient(status: number): boolean { return [403, 408, 425, 429].includes(status) || status >= 500 }
+
+function retryAfterOf(value: string | null | undefined): number | null {
+  const wait = parseRetryAfter(value)
+  return wait === null ? null : Math.min(wait, MAX_RETRY_AFTER_MS)
 }
 
 type DiskStat = { size: number; mtime: number }
@@ -428,15 +523,6 @@ async function writeJson(file: string, data: unknown): Promise<void> {
   await rename(`${file}.tmp`, file)
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) { reject(new Error('pause')); return }
-    const onAbort = (): void => { clearTimeout(timer); reject(new Error('pause')) }
-    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve() }, ms)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
 // Sha256 de ce qui est deja dans le .part (pour reprendre sans tout relire depuis internet)
 async function hashOf(file: string): Promise<ReturnType<typeof createHash>> {
   const hash = createHash('sha256')
@@ -448,7 +534,9 @@ async function hashOf(file: string): Promise<ReturnType<typeof createHash>> {
 
 // Telecharge url dans destination.part, en reprenant au dernier octet recu (Range), puis verifie taille et sha256.
 // onLost(n) : octets deja comptes mais perdus (fichier abime efface, ou serveur qui ignore la reprise).
-async function fetchResumable(file: MapManifestFile, destination: string, signal: AbortSignal, onBytes: (bytes: number) => void, onLost: (bytes: number) => void, stallMs: number): Promise<void> {
+// turn() : attend le tour de ce fichier (cadence commune) juste avant d'ouvrir la connexion.
+async function fetchResumable(file: MapManifestFile, destination: string, stallMs: number, userAgent: string, transfer: Transfer, turn: () => Promise<void>): Promise<void> {
+  const { signal, pacer, onBytes, onLost } = transfer
   const part = `${destination}.part`
   let existing = statOf(part)?.size ?? 0
   if (existing > file.size) { await rm(part, { force: true }); onLost(existing); existing = 0 }
@@ -473,22 +561,30 @@ async function fetchResumable(file: MapManifestFile, destination: string, signal
       await rename(part, destination)
       return
     }
+    // Debut deja recu relu AVANT d'ouvrir la connexion : relire 2 Go sur un disque lent depasse stallMs, l'essai etait
+    // alors coupe comme « connexion figee », a chaque reprise
+    const partial = existing > 0 ? await hashOf(part) : null
+    await turn()
     arm()
-    const response = await httpGet(file.url, existing > 0 ? { Range: `bytes=${existing}-` } : {}, attempt.signal)
+    const response = await httpGet(file.url, { 'User-Agent': userAgent, ...(existing > 0 ? { Range: `bytes=${existing}-` } : {}) }, attempt.signal)
     const append = existing > 0 && response.statusCode === 206
     if (!append) {
       const status = response.statusCode ?? 0
-      if (status === 429 || status === 503) {
-        const after = Number(response.headers['retry-after'])
-        response.destroy()
-        throw new SlowDownError(Number.isFinite(after) && after > 0 ? after * 1000 : null)
+      if (status !== 200) {
+        const wait = retryAfterOf(response.headers['retry-after'])
+        // page d'erreur lue jusqu'au bout (quelques octets) : la connexion reste ouverte pour l'essai suivant
+        response.on('error', () => undefined).setTimeout(5_000, () => response.destroy()).resume()
+        if (status === 429) throw new SlowDownError(wait)
+        // reprise refusee (fichier change sur le serveur) : on repart de zero
+        if (status === 416) { await rm(part, { force: true }); onLost(existing) }
+        throw new HttpError(status, wait)
       }
-      if (status < 200 || status >= 300) { response.destroy(); throw new Error(`HTTP ${status}`) }
       // le serveur renvoie le fichier entier : ce qu'on avait deja ne compte plus
       if (existing > 0) { onLost(existing); existing = 0 }
     }
 
-    const hash = append ? await hashOf(part) : createHash('sha256')
+    pacer.success()
+    const hash = append && partial ? partial : createHash('sha256')
     const out = createWriteStream(part, { flags: append ? 'a' : 'w' })
     const outError = new Promise<never>((_, reject) => out.once('error', reject))
     outError.catch(() => undefined)

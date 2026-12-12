@@ -42,7 +42,8 @@ export function computeView({ game, map, steamRunning, server }: ViewInput): Lau
       const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
       const sizes = `${formatBytes(map.doneBytes)} / ${formatBytes(map.totalBytes)}`
       if (map.status === 'paused') return { phase: 'update', line: 'Téléchargement en pause', percent, detail: sizes, paused: true, canPause: true }
-      if (map.retryInSeconds) return { phase: 'update', line: `Connexion coupée, nouvel essai dans ${map.retryInSeconds} s`, percent, detail: sizes, paused: false, canPause: true }
+      // Il reste des essais : jamais « Connexion coupée » ici, seulement en echec definitif (status error)
+      if (map.retryInSeconds) return { phase: 'update', line: `${map.retryReason === 'busy' ? 'Serveur très demandé, reprise' : 'Reprise automatique'} dans ${map.retryInSeconds} s`, percent, detail: sizes, paused: false, canPause: true }
       const left = map.bytesPerSecond > 0 ? formatEta((map.totalBytes - map.doneBytes) / map.bytesPerSecond) : ''
       const speed = map.bytesPerSecond > 0 ? ` · ${formatBytes(map.bytesPerSecond)}/s` : ''
       return { phase: 'update', line: `Mise à jour de la carte ${map.version}`, percent, detail: `${sizes}${speed}${left ? ` · ${left} restantes` : ''}`, paused: false, canPause: true }

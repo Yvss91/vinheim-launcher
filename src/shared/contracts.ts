@@ -32,12 +32,14 @@ export type MapManifest = { version: string; name: string; files: MapManifestFil
 // Cause d'un echec de la map, pour dire au joueur quoi faire (network = connexion, disk = disque plein, nogame =
 // nanos absent, manifest = serveur de la map, corrupt = fichier abime plusieurs fois de suite)
 export type MapProblem = 'network' | 'disk' | 'nogame' | 'manifest' | 'corrupt'
+// Pourquoi plus rien n'arrive : busy = le serveur de la carte refuse ou sature, network = connexion perdue
+export type MapRetryReason = 'busy' | 'network'
 export type MapState =
   | { status: 'disabled' | 'checking' }
   | { status: 'ready'; version: string; name: string; folder: string }
   | { status: 'missing' | 'outdated'; version: string; name: string; installed: string | null; downloadBytes: number; files: number; folder: string }
-  // retryInSeconds : coupure reseau, nouvel essai automatique dans N s (le telechargement reprend ou il en etait)
-  | { status: 'downloading' | 'paused'; version: string; name: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; folder: string; retryInSeconds?: number }
+  // retryInSeconds : plus aucun fichier n'avance, nouvel essai automatique dans N s (reprise ou il en etait)
+  | { status: 'downloading' | 'paused'; version: string; name: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; folder: string; retryInSeconds?: number; retryReason?: MapRetryReason }
   // verifying : tout est telecharge et verifie, la nouvelle carte remplace l'ancienne (quelques secondes)
   | { status: 'verifying'; version: string; name: string; folder: string }
   // scanning : verification complete des fichiers deja installes (sha256 de chacun), au demarrage du launcher

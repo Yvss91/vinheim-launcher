@@ -33,7 +33,8 @@ const map = new MapService({
   gameFolder: () => (!app.isPackaged && process.env.VINHEIM_GAME_FOLDER) || gameLauncher.installFolder(),
   stateFile: path.join(app.getPath('userData'), 'map-state.json'),
   emit: state => { mainWindow?.webContents.send(IPC.mapChanged, state); onMapState(state) },
-  log: message => void logger.write('info', message)
+  log: message => void logger.write('info', message),
+  userAgent: `VinheimLauncher/${app.getVersion()}`
 })
 const updater = new LauncherUpdateService(state => mainWindow?.webContents.send(IPC.updateChanged, state), message => void logger.write('warning', message))
 
@@ -105,10 +106,10 @@ function queryStatus(): Promise<ServerStatus> {
 
 const steamRunning = (): boolean => preview ? preview !== 'problem' : detectSteamAccount()?.source === 'active'
 
-// Coupure reseau definitive (tous les essais rates) : on retente tout seul une minute plus tard
+// Coupure reseau ou serveur de la carte en panne (tous les essais rates) : on retente tout seul une minute plus tard
 let retryTimer: NodeJS.Timeout | null = null
 function onMapState(state: MapState): void {
-  if (state.status !== 'error' || state.reason !== 'network' || retryTimer) return
+  if (state.status !== 'error' || (state.reason !== 'network' && state.reason !== 'manifest') || retryTimer) return
   retryTimer = setTimeout(() => { retryTimer = null; void map.download() }, 60_000)
 }
 

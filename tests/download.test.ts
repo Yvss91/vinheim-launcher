@@ -13,7 +13,7 @@ import { MapService } from '../src/main/services/MapService'
 const sha = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex')
 const big = (seed: string, size: number): Buffer => Buffer.alloc(size, seed)
 
-type Behaviour = { chunk: number; delayMs: number; cutAfter?: number; corruptOnce?: boolean; ignoreRange?: boolean; hangOnce?: boolean; slowDown?: number }
+type Behaviour = { chunk: number; delayMs: number; cutAfter?: number; corruptOnce?: boolean; ignoreRange?: boolean; hangOnce?: boolean; slowDown?: number; statuses?: number[]; dead?: string; down?: boolean; cuts?: number; maxPerWindow?: number }
 
 describe('telechargement blinde de la map', () => {
   let server: Server
@@ -22,7 +22,7 @@ describe('telechargement blinde de la map', () => {
   const files = new Map<string, Buffer>()
   let manifest: unknown = null
   let behaviour: Behaviour = { chunk: 64 * 1024, delayMs: 0 }
-  const requests: Array<{ url: string; range: string | undefined }> = []
+  const requests: Array<{ url: string; range: string | undefined; at: number; agent: string | undefined; status?: number }> = []
   let served = 0
   // manifeste : nombre de reponses 503 a renvoyer avant la vraie (R2 qui hoquette)
   let manifestFailures = 0
@@ -33,7 +33,18 @@ describe('telechargement blinde de la map', () => {
     if (req.url === '/manifest.json') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(manifest)); return }
     const body = files.get(req.url ?? '')
     if (!body) { res.statusCode = 404; res.end(); return }
-    requests.push({ url: req.url ?? '', range: req.headers.range })
+    const entry: (typeof requests)[number] = { url: req.url ?? '', range: req.headers.range, at: Date.now(), agent: req.headers['user-agent'] }
+    requests.push(entry)
+    if (behaviour.down) { req.socket.destroy(); return }
+    if (behaviour.dead && req.url?.endsWith(behaviour.dead)) { res.statusCode = 500; res.end(); return }
+    const forced = behaviour.statuses?.shift()
+    if (forced) { res.writeHead(forced); res.end('erreur'); return }
+    // limite a la Cloudflare : au plus maxPerWindow requetes servies par seconde glissante, sinon 429 + Retry-After: 1
+    if (behaviour.maxPerWindow !== undefined) {
+      if (requests.filter(r => r.status === 200 && entry.at - r.at < 1000).length >= behaviour.maxPerWindow) { entry.status = 429; res.writeHead(429, { 'retry-after': '1' }); res.end('error code: 1015'); return }
+      entry.status = 200
+    }
+    if (behaviour.cuts && behaviour.cutAfter === undefined) { behaviour.cuts--; behaviour.cutAfter = 128 * 1024 }
     if (behaviour.slowDown) { behaviour.slowDown--; res.writeHead(429, { 'retry-after': '0' }); res.end('error code: 1015'); return }
     if (behaviour.hangOnce) { behaviour.hangOnce = false; res.writeHead(200, { 'content-length': body.length }); res.flushHeaders(); return }
     let start = 0
@@ -342,5 +353,95 @@ describe('telechargement blinde de la map', () => {
     expect((await map.check()).status).toBe('outdated')
     expect((await map.download()).status).toBe('ready')
     expect(sha(await readFile(installed('m.pak')))).toBe(sha(data))
+  })
+
+  it('429 avec Retry-After : personne ne redemande avant le delai, et les connexions ne repartent pas toutes ensemble', async () => {
+    await setup()
+    const entries: Record<string, Buffer> = {}
+    for (let i = 0; i < 60; i++) entries[`r${i}.uasset`] = big(String.fromCharCode(97 + (i % 26)), 500 + i)
+    publish('1', entries)
+    behaviour = { chunk: 64 * 1024, delayMs: 0, maxPerWindow: 25 }
+    const states: MapState[] = []
+    expect((await service(states, { requestsPerSecond: 100 }).download()).status).toBe('ready')
+    const refused = requests.filter(r => r.status === 429)
+    expect(refused.length).toBeGreaterThan(0)
+    // vague de refus : au plus les requetes deja en route, puis silence pendant Retry-After (1 s)
+    const first = refused[0]!.at
+    expect(requests.filter(r => r.at > first + 150 && r.at < first + 950)).toEqual([])
+    expect(refused.length).toBeLessThan(15)
+    // attente annoncee comme « serveur occupe », jamais comme une coupure de connexion
+    expect(states.some(s => s.status === 'error')).toBe(false)
+    expect(states.some(s => s.status === 'downloading' && s.retryReason === 'network')).toBe(false)
+    for (const [name, data] of Object.entries(entries)) expect(sha(await readFile(installed(name)))).toBe(sha(data))
+  }, 20_000)
+
+  it('cadence sous la limite du serveur : aucun refus', async () => {
+    await setup()
+    const entries: Record<string, Buffer> = {}
+    for (let i = 0; i < 60; i++) entries[`q${i}.uasset`] = big('q', 500 + i)
+    publish('1', entries)
+    behaviour = { chunk: 64 * 1024, delayMs: 0, maxPerWindow: 60 }
+    expect((await service([], { requestsPerSecond: 40 }).download()).status).toBe('ready')
+    expect(requests.filter(r => r.status === 429)).toEqual([])
+    expect(requests.length).toBe(60)
+  }, 20_000)
+
+  it('403, 500, 502, 503 passagers : nouveaux essais, carte installee', async () => {
+    await setup()
+    const data = big('s', 5000)
+    publish('1', { 's.pak': data })
+    behaviour = { chunk: 64 * 1024, delayMs: 0, statuses: [403, 500, 502, 503] }
+    expect((await service().download()).status).toBe('ready')
+    expect(requests.length).toBe(5)
+    expect(sha(await readFile(installed('s.pak')))).toBe(sha(data))
+  })
+
+  it('gros fichier coupe plus souvent que le nombre d essais : chaque reprise avance, jamais d abandon', async () => {
+    await setup()
+    const data = big('t', 2 * 1024 * 1024)
+    publish('1', { 't.pak': data })
+    behaviour = { chunk: 64 * 1024, delayMs: 2, cuts: 8 }
+    expect((await service([], { retry: { attempts: 2, baseDelayMs: 5, maxDelayMs: 10, stallMs: 500, corruptAttempts: 3 } }).download()).status).toBe('ready')
+    expect(requests.length).toBeGreaterThan(5)
+    const starts = requests.slice(1).map(r => Number(/^bytes=(\d+)-$/.exec(r.range ?? '')?.[1] ?? -1))
+    expect(starts).toEqual([...starts].sort((a, b) => a - b))
+    expect(starts[0]).toBeGreaterThan(0)
+    expect(sha(await readFile(installed('t.pak')))).toBe(sha(data))
+  })
+
+  it('un fichier en panne sur le serveur : les autres arrivent quand meme, seul lui est redemande ensuite', async () => {
+    await setup()
+    const entries: Record<string, Buffer> = { 'mort.pak': big('u', 90_000) }
+    for (let i = 0; i < 40; i++) entries[`v${i}.uasset`] = big('v', 1000 + i)
+    publish('1', entries)
+    behaviour = { chunk: 64 * 1024, delayMs: 1, dead: 'mort.pak' }
+    const map = service()
+    const state = await map.download()
+    expect(state.status === 'error' && state.reason).toBe('manifest')
+    expect(new Set(requests.map(r => r.url)).size).toBe(41)
+    requests.length = 0
+    behaviour = { chunk: 64 * 1024, delayMs: 0 }
+    expect((await map.download()).status).toBe('ready')
+    expect(requests.map(r => r.url)).toEqual(['/1/mort.pak'])
+  })
+
+  it('internet coupe pour de bon : abandon rapide avec la cause reseau, sans passer sur chaque fichier', async () => {
+    await setup()
+    const entries: Record<string, Buffer> = {}
+    for (let i = 0; i < 100; i++) entries[`w${i}.uasset`] = big('w', 1000 + i)
+    publish('1', entries)
+    behaviour = { chunk: 64 * 1024, delayMs: 0, down: true }
+    const states: MapState[] = []
+    const state = await service(states).download()
+    expect(state.status === 'error' && state.reason).toBe('network')
+    expect(new Set(requests.map(r => r.url)).size).toBeLessThan(10)
+    expect(states.some(s => s.status === 'downloading' && s.retryReason === 'network')).toBe(true)
+  })
+
+  it('User-Agent explicite sur chaque fichier', async () => {
+    await setup()
+    publish('1', { 'x.pak': big('x', 100) })
+    expect((await service([], { userAgent: 'VinheimLauncher/9.9' }).download()).status).toBe('ready')
+    expect(requests.map(r => r.agent)).toEqual(['VinheimLauncher/9.9'])
   })
 })

@@ -164,7 +164,7 @@ function progress(label: string, action: React.JSX.Element | null, percent: numb
 // Titre court de la carte pendant une mise a jour (la ligne detaillee va dans le panneau)
 function mapTitle(map: MapState): string {
   switch (map.status) {
-    case 'downloading': return map.retryInSeconds ? 'CONNEXION COUPÉE' : 'MISE À JOUR DE LA CARTE'
+    case 'downloading': return 'MISE À JOUR DE LA CARTE'
     case 'paused': return 'TÉLÉCHARGEMENT EN PAUSE'
     case 'scanning': case 'checking': return 'VÉRIFICATION DE LA CARTE'
     case 'verifying': return 'INSTALLATION DE LA CARTE'
