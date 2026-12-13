@@ -1,5 +1,5 @@
 /* Mini launcher Vinheim : fenetre transparente de 480 x 300 habillee du kit (cadre aux bords dechires, bandeau titre,
-   panneau interieur, boutons graves), logo creme, EB Garamond. Repris de docs/maquette-kit (choix B).
+   panneau interieur, boutons graves), logo Vinheim, EB Garamond. Repris de docs/maquette-kit (choix B).
    Pas d'effet au survol, pas d'icone inventee. */
 @font-face { font-family: "Vinheim Garamond"; font-weight: 500; font-display: block; src: url("../assets/fonts/eb-garamond-latin-500-normal.woff2") format("woff2"); }
 @font-face { font-family: "Vinheim Garamond"; font-weight: 600; font-display: block; src: url("../assets/fonts/eb-garamond-latin-600-normal.woff2") format("woff2"); }
@@ -29,8 +29,8 @@ button:focus-visible { outline: 1px solid #a99f8b; outline-offset: 2px; }
 
 /* Panneau interieur : logo + message, ou progression */
 .in { left: 14px; top: 50px; width: 452px; height: 156px; background-image: url("../assets/kit/fenetre-dedans.webp"); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 26px; text-align: center; }
-.logo { height: 108px; margin: -14px 0 -12px; }
-.logo.small { height: 84px; margin: -14px 0 -8px; }
+.logo { height: 76px; margin: 0 0 8px; }
+.logo.small { height: 56px; margin: 0 0 8px; }
 .m { font: 600 15.5px var(--g); color: #eadbc1; line-height: 1.35; }
 .sub { font: 500 13px var(--g); color: #a99f8b; margin-top: 3px; }
 .on { color: #9fbf8a; }

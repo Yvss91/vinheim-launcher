@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GameDetection, MapState, ServerStatus, UpdateState } from '../../shared/contracts'
 import { computeView, launcherUpdateView, mapLine, serverLine } from '../../shared/status'
-import logo from './assets/kit/logo-creme.png'
+import logo from './assets/vinheim-logo-rouge.png'
 
 // Mini launcher Vinheim : une seule petite fenetre transparente habillee du kit (docs/maquette-kit, choix B). Trois etats (mise a jour, pret, probleme), decides par
 // shared/status.ts. JOUER reste grise tant que la carte n'est pas complete et verifiee.
