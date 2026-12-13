@@ -79,7 +79,7 @@ export const STEAM_INSTALL_APP_ID = '2189700'
 // Invitation Discord de secours : le vrai lien vient du panel (Launcher > lien d'invitation)
 export const LINKS = { discord: 'https://discord.gg/zAZaamADww' } as const
 // Manifeste de la map (Cloudflare R2). Vide = pas de telechargement de map. Surcharge par VINHEIM_MAP_MANIFEST_URL au build
-export const DEFAULT_MAP_MANIFEST_URL = 'https://pub-c86cd69178994146b761301888f78393.r2.dev/manifest.json'
+export const DEFAULT_MAP_MANIFEST_URL = 'https://map.vinheim.fr/manifest.json'
 // Site et panel Vinheim (VPS). Surcharge possible par VINHEIM_PANEL_URL au build / en dev
 export const DEFAULT_PANEL_URL = 'https://vinheim.fr'
 // Bouton Aide : ouvre le serveur Discord (VINHEIM_HELP_URL au build) ; vide = invitation du panel, sinon LINKS.discord
