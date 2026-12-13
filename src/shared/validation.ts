@@ -11,6 +11,7 @@ export const launcherSettingsSchema = z.object({
   updateChannel: z.enum(['stable', 'dev']),
   gameServer: z.enum(['main', 'dev']).catch('main'),
   autoUpdateMap: z.boolean().catch(true),
+  boostFps: z.boolean().catch(false),
   language: z.literal('fr'),
   theme: z.literal('vinheim')
 })

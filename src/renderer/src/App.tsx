@@ -15,6 +15,7 @@ export default function App(): React.JSX.Element {
   const [links, setLinks] = useState<{ discord: string; help: string; site: string } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [boost, setBoost] = useState<boolean | null>(null)
   const [update, setUpdate] = useState<UpdateState | null>(null)
 
   const refreshGame = useCallback(async () => setGame(await api.game.detect()), [])
@@ -27,6 +28,7 @@ export default function App(): React.JSX.Element {
     const offUpdate = api.update.onChange(setUpdate)
     void api.update.state().then(setUpdate)
     void api.map.state().then(setMap)
+    void api.boost.state().then(setBoost)
     void refreshGame(); void refreshSteam(); void refreshServer()
     void api.links.community().then(setLinks).catch(() => setLinks(null))
     const steamTimer = setInterval(() => void refreshSteam(), 5_000)
@@ -73,14 +75,23 @@ export default function App(): React.JSX.Element {
   const canVerify = !upd && (map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt'))
   const verify = (): void => { if (canVerify) void api.map.verify() }
 
-  // Raccourcis : Entree = gros bouton, V = verifier les fichiers. Entree sur un bouton qui a le focus reste a ce bouton.
-  const keys = useRef({ main: onMain, verify, mainDisabled })
-  keys.current = { main: onMain, verify, mainDisabled }
+  // Boost FPS : pose avant le lancement, donc propose quand tout est pret
+  const canBoost = !upd && view.phase === 'ready' && boost !== null
+  const toggleBoost = (): void => {
+    if (!canBoost || busy) return
+    setBusy(true)
+    void api.boost.set(!boost).then(result => { setBoost(!boost); setNotice(result.message) }).finally(() => setBusy(false))
+  }
+
+  // Raccourcis : Entree = gros bouton, V = verifier les fichiers, B = Boost FPS. Entree sur un bouton qui a le focus reste a ce bouton.
+  const keys = useRef({ main: onMain, verify, toggleBoost, mainDisabled })
+  keys.current = { main: onMain, verify, toggleBoost, mainDisabled }
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
       if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) { if (!keys.current.mainDisabled) void keys.current.main() }
       else if (event.key === 'v' || event.key === 'V') keys.current.verify()
+      else if (event.key === 'b' || event.key === 'B') keys.current.toggleBoost()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -126,8 +137,8 @@ export default function App(): React.JSX.Element {
       <button className="ab bt b3" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
 
       <footer className="ab ft">
-        {/* Pret : le serveur est deja dans le panneau */}
-        <span>{!upd && view.phase === 'ready' ? '' : <span className={server?.online ? 'on' : undefined}>{serverLine(server)}</span>}</span>
+        {/* Pret : le serveur est deja dans le panneau, la place sert au Boost FPS */}
+        <span>{!upd && view.phase === 'ready' ? canBoost && <button className="u" aria-pressed={boost} onClick={toggleBoost}><span className="key">B</span>Boost FPS : <span className={boost ? 'on' : undefined}>{boost ? 'activé' : 'coupé'}</span></button> : <span className={server?.online ? 'on' : undefined}>{serverLine(server)}</span>}</span>
         <span className="r">
           {canVerify && <><button className="u" onClick={verify}><span className="key">V</span>Vérifier les fichiers</button><span>·</span></>}
           <span>{mapLine(map)}</span>

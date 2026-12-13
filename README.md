@@ -35,6 +35,9 @@ Décidés par `computeView` (`src/shared/status.ts`), affichés par `src/rendere
    (`steam://run/<appid>//+connect {ip}:{port}`, voir `CONNECT_ARGS` dans `src/shared/contracts.ts`).
 3. **Problème** : la cause en mots simples et un seul bouton pour la régler (INSTALLER nanos world, OUVRIR STEAM, ou RÉESSAYER).
 
+**Boost FPS** (touche B, fenêtre prête) : baisse les réglages graphiques de nanos world dans `GameUserSettings.ini` avant le
+lancement, garde ceux du joueur dans `boost.json` et les remet quand il le coupe (`src/main/services/BoostService.ts`).
+
 Boutons secondaires : **Actualités** (le site, `DEFAULT_SITE_URL`), **Aide** (le Discord), **Vérifier les fichiers**
 (sha256 de toute la carte, réparation automatique). Le pied de fenêtre montre l'état du serveur et la version de la carte.
 

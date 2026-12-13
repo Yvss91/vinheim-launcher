@@ -14,6 +14,8 @@ export type LauncherSettings = {
   gameServer: ServerChoice
   // Telecharger tout seul une nouvelle version de la map au demarrage
   autoUpdateMap: boolean
+  // Baisser les reglages graphiques de nanos world avant le lancement (BoostService)
+  boostFps: boolean
   language: 'fr'
   theme: 'vinheim'
 }
@@ -94,6 +96,8 @@ export const IPC = {
   gameDetect: 'game:detect',
   gameInstall: 'game:install',
   gameLaunch: 'game:launch',
+  boostState: 'boost:state',
+  boostSet: 'boost:set',
   openExternal: 'link:open',
   updateState: 'update:state',
   updateInstall: 'update:install',
@@ -113,6 +117,8 @@ export type VinheimDesktopApi = {
   window: { minimize(): Promise<void>; close(): Promise<void> }
   server: { status(): Promise<ServerStatus> }
   game: { detect(): Promise<GameDetection>; install(): Promise<void>; launch(): Promise<LaunchResult> }
+  // Boost FPS : allume ou non ; set rend la phrase a montrer au joueur
+  boost: { state(): Promise<boolean>; set(on: boolean): Promise<LaunchResult> }
   // community : liens des boutons Aide (salon d'aide, sinon l'invitation Discord) et Actualites (le site)
   links: { open(url: string): Promise<void>; community(): Promise<{ discord: string; help: string; site: string }> }
   // Mise a jour automatique du launcher (electron-updater) : etat, installation, evenement de changement
