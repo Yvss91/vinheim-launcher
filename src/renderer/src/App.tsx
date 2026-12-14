@@ -80,18 +80,18 @@ export default function App(): React.JSX.Element {
   const toggleBoost = (): void => {
     if (!canBoost || busy) return
     setBusy(true)
-    void api.boost.set(!boost).then(result => { setBoost(!boost); setNotice(result.message) }).finally(() => setBusy(false))
+    // Pas de phrase apres le clic : l'interrupteur montre l'etat ; un reglage non pose est repris au lancement du jeu
+    void api.boost.set(!boost).then(() => setBoost(!boost)).finally(() => setBusy(false))
   }
 
-  // Raccourcis : Entree = gros bouton, V = verifier les fichiers, B = Boost FPS. Entree sur un bouton qui a le focus reste a ce bouton.
-  const keys = useRef({ main: onMain, verify, toggleBoost, mainDisabled })
-  keys.current = { main: onMain, verify, toggleBoost, mainDisabled }
+  // Raccourcis : Entree = gros bouton, V = verifier les fichiers. Entree sur un bouton qui a le focus reste a ce bouton.
+  const keys = useRef({ main: onMain, verify, mainDisabled })
+  keys.current = { main: onMain, verify, mainDisabled }
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
       if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) { if (!keys.current.mainDisabled) void keys.current.main() }
       else if (event.key === 'v' || event.key === 'V') keys.current.verify()
-      else if (event.key === 'b' || event.key === 'B') keys.current.toggleBoost()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -128,6 +128,12 @@ export default function App(): React.JSX.Element {
       <div className={title.length > 26 ? 'ab ti long' : 'ab ti'}>{title}</div>
 
       <section className="ab in" aria-live="polite">{panel}</section>
+      {/* Boost FPS : interrupteur du kit (ecran Options) en haut a droite du panneau, quand tout est pret */}
+      {canBoost && (
+        <button className={boost ? 'ab bf on' : 'ab bf'} role="switch" aria-checked={boost} disabled={busy} onClick={toggleBoost}>
+          <span>Boost FPS</span><i />
+        </button>
+      )}
 
       <button className={mainLabel.length > 6 ? 'ab bt b1 long' : 'ab bt b1'} disabled={mainDisabled} onClick={() => void onMain()}>
         {mainLabel}<span className="key">ENTRÉE</span>
@@ -137,8 +143,8 @@ export default function App(): React.JSX.Element {
       <button className="ab bt b3" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
 
       <footer className="ab ft">
-        {/* Pret : le serveur est deja dans le panneau, la place sert au Boost FPS */}
-        <span>{!upd && view.phase === 'ready' ? canBoost && <button className="u" aria-pressed={boost} onClick={toggleBoost}><span className="key">B</span>Boost FPS : <span className={boost ? 'on' : undefined}>{boost ? 'activé' : 'coupé'}</span></button> : <span className={server?.online ? 'on' : undefined}>{serverLine(server)}</span>}</span>
+        {/* Pret : le serveur est deja dans le panneau */}
+        <span>{!upd && view.phase === 'ready' ? '' : <span className={server?.online ? 'on' : undefined}>{serverLine(server)}</span>}</span>
         <span className="r">
           {canVerify && <><button className="u" onClick={verify}><span className="key">V</span>Vérifier les fichiers</button><span>·</span></>}
           <span>{mapLine(map)}</span>
