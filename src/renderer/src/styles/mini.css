@@ -56,3 +56,9 @@ button:focus-visible { outline: 1px solid #a99f8b; outline-offset: 2px; }
 .ft .r { display: flex; gap: 8px; align-items: center; }
 .u { display: inline-flex; gap: 5px; align-items: center; font: inherit; color: inherit; }
 .u .key { height: 17px; font-size: 10px; }
+
+/* Boost FPS : interrupteur du kit (ecran Options), en haut a droite du panneau ; grise coupe, clair active */
+.bf { right: 24px; top: 56px; display: flex; align-items: center; gap: 7px; font: 600 12px var(--g); letter-spacing: 1px; color: #8f8676; z-index: 3; }
+.bf i { width: 44px; height: 27px; background: url("../assets/kit/interrupteur-off.webp") center / 100% 100%; opacity: .75; }
+.bf.on { color: #eadbc1; }
+.bf.on i { background-image: url("../assets/kit/interrupteur-on.webp"); opacity: 1; filter: drop-shadow(0 0 4px rgba(239, 227, 204, .35)); }
