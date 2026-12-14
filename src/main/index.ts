@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
 import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
+import { BoostService, type BoostResult } from './services/BoostService'
 import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
 import { LauncherUpdateService } from './services/LauncherUpdateService'
@@ -22,6 +23,7 @@ const settings = new SettingsService()
 const serverStatus = new ServerStatusService()
 const gameLauncher = new GameLauncherService()
 const community = new CommunityService()
+const boost = new BoostService(path.join(app.getPath('userData'), 'boost.json'))
 let mainWindow: BrowserWindow | null = null
 // Filet de securite : une erreur imprevue (reseau, librairie) est notee dans le journal au lieu de fermer le launcher
 // sur une fenetre « JavaScript error » ; le telechargement de la carte a ses propres nouveaux essais.
@@ -153,6 +155,18 @@ async function communityLinks(): Promise<{ discord: string; help: string; site: 
   return { discord, help, site: siteUrl }
 }
 
+// Pose ou retire le Boost FPS ; un echec est note et ne bloque jamais JOUER
+async function syncBoost(on: boolean): Promise<BoostResult | 'failed'> {
+  try { return await boost.sync(on) } catch (error) {
+    await logger.write('warning', `Boost FPS : ${error instanceof Error ? error.message : String(error)}`)
+    return 'failed'
+  }
+}
+
+const BOOST_NOTE: Record<BoostResult | 'failed', string> = {
+  applied: '', running: ' Il sera pris en compte au prochain lancement du jeu.', missing: ' Lance le jeu une première fois, il sera pris en compte ensuite.', failed: ' Réglages du jeu inaccessibles pour l’instant, nouvel essai au lancement.'
+}
+
 function registerIpc(): void {
   ipcMain.handle(IPC.windowMinimize, () => mainWindow?.minimize())
   ipcMain.handle(IPC.windowClose, () => mainWindow?.close())
@@ -168,10 +182,18 @@ function registerIpc(): void {
     if (mapState.status !== 'ready' && mapState.status !== 'disabled' && !preview) return { success: false, message: 'La carte n’est pas prête. Réessaie dans un instant.' }
     if (!steamRunning()) return { success: false, message: 'Ouvre Steam, puis Réessayer.' }
     const [prefs, server] = await Promise.all([settings.get(), currentServer()])
+    const boosted = await syncBoost(prefs.boostFps)
     const result = await gameLauncher.launch(CONNECT_ARGS, server)
-    await logger.write(result.success ? 'info' : 'warning', `Lancement : ${result.message} (${server.host}:${server.port}, ${server.source})`)
+    await logger.write(result.success ? 'info' : 'warning', `Lancement : ${result.message} (${server.host}:${server.port}, ${server.source}, boost ${prefs.boostFps ? boosted : 'non'})`)
     if (result.success && prefs.closeOnLaunch) setTimeout(() => app.quit(), 1_500)
     return result
+  })
+  ipcMain.handle(IPC.boostState, async () => (await settings.get()).boostFps)
+  ipcMain.handle(IPC.boostSet, async (_event, raw: unknown) => {
+    const on = raw === true
+    await settings.save({ ...await settings.get(), boostFps: on })
+    const result = await syncBoost(on)
+    return { success: result === 'applied', message: (on ? 'Boost FPS activé : image moins belle, jeu plus fluide.' : 'Boost FPS coupé : tes réglages sont remis.') + BOOST_NOTE[result] }
   })
   ipcMain.handle(IPC.openExternal, (_event, raw: unknown) => {
     if (typeof raw !== 'string' || !allowedLink(raw)) throw new Error('Lien refusé.')
