@@ -1,16 +1,17 @@
-import type { GameDetection, MapState, ServerStatus, UpdateState } from './contracts'
+import type { GameDetection, MapState, NanosState, ServerStatus, UpdateState } from './contracts'
 import { formatBytes, formatEta, formatProgress } from './map'
 
 // Ce qu'affiche le mini launcher, decide ici (fonction pure, testee) a partir de l'etat du jeu, de Steam,
 // de la map et du serveur. Trois etats : mise a jour, pret, probleme (cause exacte + solution en mots simples).
 
-export type ProblemCode = 'nogame' | 'steam' | 'server' | 'disk' | 'network' | 'manifest' | 'corrupt'
-// action du gros bouton en cas de probleme : retry = REESSAYER ; install = ouvre l'installation Steam ; steam = ouvre Steam
-export type ProblemAction = 'retry' | 'install' | 'steam'
+export type ProblemCode = 'nogame' | 'steam' | 'server' | 'disk' | 'network' | 'manifest' | 'corrupt' | 'branch'
+// action du gros bouton en cas de probleme : retry = REESSAYER ; install = ouvre l'installation Steam ; steam = ouvre Steam ;
+// branch = ouvre la page de nanos world dans Steam (pour choisir la branche bleeding-edge)
+export type ProblemAction = 'retry' | 'install' | 'steam' | 'branch'
 
 export type LauncherView =
   | { phase: 'checking'; line: string }
-  | { phase: 'update'; line: string; percent: number | null; detail: string; paused: boolean; canPause: boolean }
+  | { phase: 'update'; line: string; percent: number | null; detail: string; paused: boolean; canPause: boolean; title?: string; force?: boolean }
   | { phase: 'ready'; line: string }
   | { phase: 'problem'; code: ProblemCode; title: string; solution: string; action: ProblemAction }
 
@@ -20,6 +21,8 @@ export type ViewInput = {
   // null = pas encore regarde
   steamRunning: boolean | null
   server: ServerStatus | null
+  // Branche Steam de nanos world ; null = pas encore regarde (absent = pas de controle)
+  nanos?: NanosState | null
 }
 
 const problem = (code: ProblemCode, title: string, solution: string, action: ProblemAction = 'retry'): LauncherView => ({ phase: 'problem', code, title, solution, action })
@@ -29,7 +32,7 @@ export function gigabytes(bytes: number): string {
   return `${go.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`
 }
 
-export function computeView({ game, map, steamRunning, server }: ViewInput): LauncherView {
+export function computeView({ game, map, steamRunning, server, nanos }: ViewInput): LauncherView {
   if (game && !game.installed) return problem('nogame', 'nanos world Playtest n’est pas installé', 'Installe nanos world Playtest sur Steam, puis Réessayer.', 'install')
 
   switch (map.status) {
@@ -66,6 +69,19 @@ export function computeView({ game, map, steamRunning, server }: ViewInput): Lau
       break
   }
 
+  // Le serveur tourne en nanos world Playtest bleeding-edge : autre branche ou mise a jour en attente = connexion refusee
+  if (nanos?.status === 'branch') {
+    return nanos.steamOpen
+      ? problem('branch', 'Version de nanos world', 'Dans Steam : clic droit sur nanos world Playtest > Propriétés > Versions bêta > bleeding-edge.', 'branch')
+      : problem('branch', 'Version de nanos world', 'Ouvre Steam, puis choisis la version bêta bleeding-edge de nanos world Playtest.', 'steam')
+  }
+  if (nanos?.status === 'updating') {
+    if (!nanos.steamOpen) return problem('steam', 'Steam est fermé', 'Ouvre Steam : il mettra nanos world à jour en version bleeding-edge.', 'steam')
+    return {
+      phase: 'update', title: 'MISE À JOUR DE NANOS WORLD', line: 'Mise à jour de nanos world…', percent: nanos.percent,
+      detail: nanos.stalled ? 'Steam attend : Forcer la mise à jour' : 'Téléchargement par Steam (bleeding-edge)', paused: false, canPause: false, force: nanos.stalled
+    }
+  }
   if (steamRunning === false) return problem('steam', 'Steam est fermé', 'Ouvre Steam, puis Réessayer.', 'steam')
   if (server && !server.online) return problem('server', 'Le serveur ne répond pas', 'Le serveur redémarre, réessaie dans quelques minutes.')
   return { phase: 'ready', line: 'Prêt à jouer' }

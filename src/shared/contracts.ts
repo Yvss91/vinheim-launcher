@@ -4,6 +4,10 @@ export type SteamAccount = { steamId: string; source: 'active' | 'recent' } | nu
 
 export type GameDetection = { steamFound: boolean; installed: boolean; appId?: string; appName?: string; libraryPath?: string }
 export type LaunchResult = { success: boolean; message: string }
+// Branche Steam de nanos world (shared/nanosBranch.ts) : ok = bleeding-edge et a jour ; branch = mauvaise branche ;
+// updating = Steam doit encore telecharger ; unknown = manifeste illisible (JOUER n'est pas bloque).
+// stalled = mise a jour en attente que Steam ne lance pas tout seul ; written = le launcher a pose la branche (Steam ferme)
+export type NanosState = { status: 'ok' | 'branch' | 'updating' | 'unknown'; steamOpen: boolean; percent: number | null; stalled: boolean; written: boolean; buildId?: string; betaKey?: string }
 export type UpdateChannel = 'stable' | 'dev'
 // Serveur vise par Jouer : main = serveur principal, dev = serveur de test (meme machine, autres ports)
 export type ServerChoice = 'main' | 'dev'
@@ -109,7 +113,10 @@ export const IPC = {
   mapDownload: 'map:download',
   mapPause: 'map:pause',
   mapVerify: 'map:verify',
-  mapChanged: 'map:changed'
+  mapChanged: 'map:changed',
+  nanosState: 'nanos:state',
+  nanosOpenBranch: 'nanos:open-branch',
+  nanosForceUpdate: 'nanos:force-update'
 } as const
 
 // Ce que la fenetre du mini launcher (renderer/App.tsx) peut demander au processus principal
@@ -125,5 +132,7 @@ export type VinheimDesktopApi = {
   update: { state(): Promise<UpdateState>; install(): Promise<void>; onChange(listener: (state: UpdateState) => void): () => void }
   // open = ouvre le client Steam ; running = Steam ouvert et connecte sur ce PC (necessaire pour lancer nanos world)
   steam: { open(): Promise<void>; running(): Promise<boolean> }
+  // Branche bleeding-edge de nanos world : etat (relu a chaque appel), page du jeu dans Steam, mise a jour forcee
+  nanos: { state(): Promise<NanosState>; openBranch(): Promise<void>; forceUpdate(): Promise<void> }
   map: { state(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; verify(): Promise<MapState>; onChange(listener: (state: MapState) => void): () => void }
 }
