@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MapState } from '../src/shared/contracts'
-import { emptyMapRecord, formatBytes, mapStatus, parseMapManifest, planMapDownload, safeRelativePath } from '../src/shared/map'
+import { emptyMapRecord, formatBytes, formatProgress, mapStatus, parseMapManifest, planMapDownload, safeRelativePath } from '../src/shared/map'
 import { MapService } from '../src/main/services/MapService'
 
 vi.mock('electron', () => ({ shell: {} }))
@@ -48,6 +48,24 @@ describe('manifeste de la map', () => {
     expect(mapStatus(emptyMapRecord(), plan)).toBe('missing')
     expect(mapStatus(local, { files: [] })).toBe('ready')
     expect(formatBytes(4.2 * 1024 ** 3)).toBe('4,2 Go')
+  })
+
+  it('BUG-48 : recu / total dans la meme unite, recu jamais arrondi au-dessus', () => {
+    const GO = 1024 ** 3, MO = 1024 ** 2
+    // avant : « 850 Mo / 12,3 Go »
+    expect(formatProgress(850 * MO, 12.3 * GO)).toBe('0,8 / 12,3 Go')
+    expect(formatProgress(0, 12.3 * GO)).toBe('0 / 12,3 Go')
+    // avant : « 12,3 Go / 12,3 Go » alors qu'il manquait encore 20 Mo
+    expect(formatProgress(12.3 * GO - 20 * MO, 12.3 * GO)).toBe('12,2 / 12,3 Go')
+    expect(formatProgress(12.3 * GO - 1, 12.3 * GO)).toBe('12,2 / 12,3 Go')
+    expect(formatProgress(12.3 * GO, 12.3 * GO)).toBe('12,3 / 12,3 Go')
+    // jamais plus que le total, jamais negatif
+    expect(formatProgress(13 * GO, 12.3 * GO)).toBe('12,3 / 12,3 Go')
+    expect(formatProgress(-5, 12.3 * GO)).toBe('0 / 12,3 Go')
+    // petit total : unite du total
+    expect(formatProgress(300 * 1024, 500 * MO)).toBe('0 / 500 Mo')
+    expect(formatProgress(499.9 * MO, 500 * MO)).toBe('499 / 500 Mo')
+    expect(formatProgress(2, 4)).toBe('2 / 4 o')
   })
 
   it('lit installdir dans appmanifest', () => {

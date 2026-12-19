@@ -1,5 +1,5 @@
 import type { GameDetection, MapState, ServerStatus, UpdateState } from './contracts'
-import { formatBytes, formatEta } from './map'
+import { formatBytes, formatEta, formatProgress } from './map'
 
 // Ce qu'affiche le mini launcher, decide ici (fonction pure, testee) a partir de l'etat du jeu, de Steam,
 // de la map et du serveur. Trois etats : mise a jour, pret, probleme (cause exacte + solution en mots simples).
@@ -36,21 +36,21 @@ export function computeView({ game, map, steamRunning, server }: ViewInput): Lau
     case 'checking': return { phase: 'checking', line: 'Vérification de la carte…' }
     case 'missing':
     case 'outdated':
-      return { phase: 'update', line: map.status === 'missing' ? 'Préparation du téléchargement de la carte…' : map.installed === map.version ? 'Réparation de fichiers de la carte…' : 'Nouvelle version de la carte…', percent: 0, detail: formatBytes(map.downloadBytes), paused: false, canPause: false }
+      return { phase: 'update', line: map.status === 'missing' ? 'Préparation du téléchargement de la carte…' : map.installed === map.version ? 'Réparation de fichiers de la carte…' : 'Nouvelle version de la carte…', percent: 0, detail: `${formatBytes(map.downloadBytes)} à télécharger`, paused: false, canPause: false }
     case 'downloading':
     case 'paused': {
       const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
-      const sizes = `${formatBytes(map.doneBytes)} / ${formatBytes(map.totalBytes)}`
+      const sizes = formatProgress(map.doneBytes, map.totalBytes)
       if (map.status === 'paused') return { phase: 'update', line: 'Téléchargement en pause', percent, detail: sizes, paused: true, canPause: true }
       // Il reste des essais : jamais « Connexion coupée » ici, seulement en echec definitif (status error)
       if (map.retryInSeconds) return { phase: 'update', line: `${map.retryReason === 'busy' ? 'Serveur très demandé, reprise' : 'Reprise automatique'} dans ${map.retryInSeconds} s`, percent, detail: sizes, paused: false, canPause: true }
-      const left = map.bytesPerSecond > 0 ? formatEta((map.totalBytes - map.doneBytes) / map.bytesPerSecond) : ''
+      const left = map.bytesPerSecond > 0 ? formatEta(Math.max(0, map.totalBytes - map.doneBytes) / map.bytesPerSecond) : ''
       const speed = map.bytesPerSecond > 0 ? ` · ${formatBytes(map.bytesPerSecond)}/s` : ''
       return { phase: 'update', line: `Mise à jour de la carte ${map.version}`, percent, detail: `${sizes}${speed}${left ? ` · ${left} restantes` : ''}`, paused: false, canPause: true }
     }
     case 'scanning': {
       const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
-      return { phase: 'update', line: 'Vérification des fichiers de la carte…', percent, detail: `${formatBytes(map.doneBytes)} / ${formatBytes(map.totalBytes)} vérifiés`, paused: false, canPause: false }
+      return { phase: 'update', line: 'Vérification des fichiers de la carte…', percent, detail: `${formatProgress(map.doneBytes, map.totalBytes)} vérifiés`, paused: false, canPause: false }
     }
     case 'verifying': return { phase: 'update', line: 'Installation de la nouvelle carte…', percent: 100, detail: 'Vérification terminée', paused: false, canPause: false }
     case 'error':

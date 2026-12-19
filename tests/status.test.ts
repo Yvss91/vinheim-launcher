@@ -18,6 +18,7 @@ describe('mini launcher : etat affiche', () => {
     if (v.phase !== 'update') return
     expect(v.percent).toBe(25)
     expect(v.detail).toContain('Mo/s')
+    expect(v.detail.startsWith('0,5 / 2 Go')).toBe(true)
     expect(v.detail).toContain('restantes')
     expect(v.canPause).toBe(true)
     const p = view({ map: { status: 'paused', version: '4', name: 'V', doneBytes: 1, totalBytes: 4, bytesPerSecond: 0, folder: 'D:' } })

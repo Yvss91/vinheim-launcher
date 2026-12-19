@@ -89,6 +89,23 @@ export function formatBytes(bytes: number): string {
   return `${bytes} o`
 }
 
+// « recu / total » d'un telechargement (BUG-48) : les deux nombres dans la MEME unite (celle du total, en base 1024
+// comme formatBytes), le recu arrondi vers le bas et borne au total. Avant : « 850 Mo / 12,3 Go » (unites melangees)
+// et « 12,3 Go / 12,3 Go » affiche alors qu'il restait encore des Mo a recevoir (le recu etait arrondi vers le haut).
+const PROGRESS_UNITS = [{ size: 1024 ** 3, name: 'Go', digits: 1 }, { size: 1024 ** 2, name: 'Mo', digits: 0 }, { size: 1024, name: 'Ko', digits: 0 }, { size: 1, name: 'o', digits: 0 }] as const
+export function formatProgress(doneBytes: number, totalBytes: number): string {
+  const total = Math.max(0, totalBytes)
+  const done = Math.min(total, Math.max(0, doneBytes))
+  const unit = PROGRESS_UNITS.find(u => total >= u.size) ?? PROGRESS_UNITS[PROGRESS_UNITS.length - 1]!
+  const scale = 10 ** unit.digits
+  const fmt = (value: number): string => value.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: unit.digits })
+  const totalShown = Math.round((total / unit.size) * scale) / scale
+  // jamais « total / total » tant qu'il manque un octet ; jamais plus que le total affiche
+  let doneShown = Math.floor((done / unit.size) * scale) / scale
+  if (done < total && doneShown >= totalShown) doneShown = Math.max(0, totalShown - 1 / scale)
+  return `${fmt(doneShown)} / ${fmt(totalShown)} ${unit.name}`
+}
+
 export function formatEta(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return ''
   if (seconds < 60) return `${Math.ceil(seconds)} s`
