@@ -1,6 +1,6 @@
 {
   "name": "vinheim-launcher",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "description": "Launcher officiel du serveur Vinheim RP (nanos world)",
   "main": "out/main/index.js",
   "license": "UNLICENSED",
@@ -61,7 +61,8 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh"
     }
   },
   "allowScripts": {
