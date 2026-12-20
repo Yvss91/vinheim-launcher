@@ -1,4 +1,5 @@
 import path from 'node:path'
+import pkg from './package.json'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import { loadEnv } from 'vite'
@@ -21,6 +22,7 @@ export default defineConfig(({ mode }) => {
     },
     preload: { plugins: [externalizeDepsPlugin()] },
     renderer: {
+      define: { __APP_VERSION__: JSON.stringify(pkg.version) },
       resolve: { alias: { '@renderer': path.resolve('src/renderer/src'), '@shared': path.resolve('src/shared') } },
       plugins: [react()]
     }

@@ -40,7 +40,7 @@ describe('mini launcher : etat affiche', () => {
   it('problemes : cause exacte et solution simple', () => {
     const nogame = view({ game: { steamFound: true, installed: false } })
     expect(nogame).toMatchObject({ phase: 'problem', code: 'nogame', action: 'install' })
-    expect(view({ steamRunning: false })).toMatchObject({ code: 'steam', solution: 'Ouvre Steam, puis Réessayer.', action: 'steam' })
+    expect(view({ steamRunning: false })).toMatchObject({ code: 'steam', solution: 'Steam doit être ouvert pour lancer Vinheim.', action: 'steam' })
     expect(view({ server: { online: false, players: 0, maxPlayers: 0, latency: 0 } })).toMatchObject({ code: 'server', solution: 'Le serveur redémarre, réessaie dans quelques minutes.' })
     const disk = view({ map: { status: 'error', reason: 'disk', needBytes: 3.2 * 1024 ** 3, message: '', folder: 'D:' } })
     expect(disk).toMatchObject({ code: 'disk' })

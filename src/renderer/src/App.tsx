@@ -7,6 +7,7 @@ import logo from './assets/vinheim-logo-rouge.png'
 // A gauche la grande image du kit avec le logo et l'etat (carte, serveur, Boost FPS) ; a droite le profil et les
 // actualites du site. Trois etats (mise a jour, pret, probleme), decides par shared/status.ts. JOUER reste grise tant
 // que la carte n'est pas complete et verifiee.
+declare const __APP_VERSION__: string
 const api = window.vinheim
 
 export default function App(): React.JSX.Element {
@@ -118,9 +119,14 @@ export default function App(): React.JSX.Element {
   const version = 'version' in map && map.version ? `Carte v${map.version}` : ''
   const retrying = map.status === 'downloading' && Boolean(map.retryInSeconds)
 
-  // Boost FPS : interrupteur du kit dans la carte de gauche, sous la ligne du serveur, quand tout est pret
+  // Boost FPS : interrupteur du kit ancre en bas a gauche du hero, quand tout est pret
   const boostSwitch = canBoost
-    ? <button className={boost ? 'bf on' : 'bf'} role="switch" aria-checked={boost} disabled={busy} onClick={toggleBoost}><span>Boost FPS</span><i /></button>
+    ? (
+      <button className={boost ? 'bf-box on' : 'bf-box'} role="switch" aria-checked={boost} disabled={busy} onClick={toggleBoost}>
+        <i />
+        <span className="bf-txt"><b>Boost FPS</b><span>{boost ? 'Activé' : 'Coupé'}</span></span>
+      </button>
+    )
     : null
 
   let panel: React.JSX.Element
@@ -134,13 +140,13 @@ export default function App(): React.JSX.Element {
   } else if (view.phase === 'problem') {
     panel = message(view.solution)
   } else if (view.phase === 'ready') {
-    panel = message(notice ?? 'Carte à jour', serverLine(server), Boolean(server?.online), boostSwitch)
+    panel = message(notice ?? 'Carte à jour', notice ? undefined : 'Prête au lancement')
   } else {
     panel = message(view.line)
   }
 
   return (
-    <div className="win">
+    <div className={!upd && view.phase === 'problem' ? 'win problem' : 'win'}>
       <div className="ab fr" />
       <div className="wc">
         <button aria-label="Réduire" onClick={() => void api.window.minimize()}>—</button>
@@ -148,37 +154,57 @@ export default function App(): React.JSX.Element {
       </div>
       <div className={title.length > 40 ? 'ab ti long' : 'ab ti'}>{title}</div>
 
-      <section className="ab hero" aria-live="polite">{panel}</section>
+      <section className="ab hero" aria-live="polite">
+        <div className={server?.online ? 'srv-pill on' : 'srv-pill'}>
+          <span className={server?.online ? 'dot on' : 'dot'} />
+          <span>{serverLine(server)}</span>
+        </div>
+        {panel}
+        {boostSwitch}
+      </section>
 
       {/* Profil : compte lie une fois dans le navigateur ; sinon un bouton pour le lier */}
-      <section className="ab pf">
+      <section className={profile.status === 'linked' ? 'ab pf' : 'ab pf unlinked'}>
         {profile.status === 'linked' ? (
           <>
             {profile.profile.avatar ? <img className="av" src={profile.profile.avatar} alt="" draggable={false} /> : <span className="av">{(profile.profile.character?.name || profile.profile.name).slice(0, 1).toUpperCase()}</span>}
             <div className="pi">
-              <b>{profile.profile.name}</b>
-              {profile.profile.character && <span>{profile.profile.character.name} · Niv. {profile.profile.character.level}</span>}
-              {profile.profile.character?.clanName && <span>{profile.profile.character.clanName}</span>}
+              <div className="pi-top">
+                <b>{profile.profile.name}</b>
+                {profile.profile.whitelisted && <span className="wl">Whitelisté</span>}
+              </div>
+              {profile.profile.character && <span className="pi-char">{profile.profile.character.name} · Niv. {profile.profile.character.level}</span>}
+              {profile.profile.character?.clanName && <span className="pi-clan">{profile.profile.character.clanName}</span>}
             </div>
-            {profile.profile.whitelisted && <span className="wl">Whitelisté</span>}
           </>
         ) : (
-          <button className="link" onClick={linkAccount} disabled={profile.status === 'linking'}>
-            {profile.status === 'linking' ? 'Valide dans ton navigateur…' : 'Connecter mon compte'}
-          </button>
+          <>
+            <p className="pf-hint">Lie ton compte Discord pour afficher ton perso</p>
+            <button className="link" onClick={linkAccount} disabled={profile.status === 'linking'}>
+              {profile.status === 'linking' ? 'Valide dans ton navigateur…' : 'Connecter mon compte'}
+            </button>
+          </>
         )}
       </section>
 
       {/* Actualites du site : un clic ouvre la nouvelle */}
       <section className="ab nw">
-        <h2>ACTUALITÉS</h2>
+        <div className="nw-head">
+          <h2>ACTUALITÉS</h2>
+          <span>vinheim.fr</span>
+        </div>
         {news.map(n => (
           <button key={n.id} className="it" onClick={() => open(n.url)}>
-            <b>{n.title}</b><span>{newsDate(n.publishedAt)}</span>
+            <span className="it-body">
+              <b>{n.title}</b>
+              <span className="dt">{newsDate(n.publishedAt)}</span>
+            </span>
+            <span className="chev" aria-hidden="true">›</span>
           </button>
         ))}
       </section>
 
+      {!mainDisabled && <div className="glow-b1" aria-hidden="true" />}
       <button className={mainLabel.length > 6 ? 'ab bt b1 long' : 'ab bt b1'} disabled={mainDisabled} onClick={() => void onMain()}>
         {mainLabel}<span className="key">ENTRÉE</span>
       </button>
@@ -187,10 +213,9 @@ export default function App(): React.JSX.Element {
       <button className="ab bt b3" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
 
       <footer className="ab ft">
-        {/* Pret : le serveur est deja dans le panneau */}
-        <span>{!upd && view.phase === 'ready' ? '' : <span className={server?.online ? 'on' : undefined}>{serverLine(server)}</span>}</span>
+        <span className="ver">Vinheim Launcher · v{__APP_VERSION__}</span>
         <span className="r">
-          {canVerify && <><button className="u" onClick={verify}><span className="key">V</span>Vérifier les fichiers</button><span>·</span></>}
+          {canVerify && <><button className="u" onClick={verify}><span className="key">V</span>Vérifier les fichiers</button><span className="sep">·</span></>}
           <span>{mapLine(map)}</span>
         </span>
       </footer>
@@ -198,13 +223,12 @@ export default function App(): React.JSX.Element {
   )
 }
 
-function message(text: string, sub?: string, online = false, extra: React.JSX.Element | null = null): React.JSX.Element {
+function message(text: string, sub?: string): React.JSX.Element {
   return (
     <div className="hc">
       <img className="logo" src={logo} alt="Vinheim" draggable={false} />
       <p className="m">{text}</p>
-      {sub && <p className={online ? 'sub on' : 'sub'}>{sub}</p>}
-      {extra}
+      {sub && <p className="sub">{sub}</p>}
     </div>
   )
 }
@@ -219,11 +243,13 @@ function progress(label: string, action: React.JSX.Element | null, percent: numb
   const value = percent ?? 0
   return (
     <>
-      <div className="hc top"><img className="logo" src={logo} alt="Vinheim" draggable={false} /></div>
+      <div className="hc top"><img className="logo maj" src={logo} alt="Vinheim" draggable={false} /></div>
       <div className="prog">
         <div className="prow head"><span className="m">{label}</span>{action}</div>
-        <div className="trk" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}><i style={{ width: `${value}%` }} /></div>
-        <div className="prow"><span>{percent !== null ? `${percent} %` : ''}</span><span>{detail}</span></div>
+        <div className="kit-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
+          <div className="kit-bar-clip"><div className="kit-bar-fill" style={{ width: `${value}%` }} /></div>
+        </div>
+        <div className="prow"><span className="pct">{percent !== null ? `${percent} %` : ''}</span><span>{detail}</span></div>
       </div>
     </>
   )
