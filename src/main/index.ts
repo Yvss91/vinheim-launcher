@@ -1,9 +1,10 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
-import { writeFile } from 'node:fs/promises'
+import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
+import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type NewsItem, type ProfileState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
 import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
+import { AccountService } from './services/AccountService'
 import { BoostService, type BoostResult } from './services/BoostService'
 import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
@@ -16,7 +17,8 @@ import { detectSteamAccount } from './services/SteamAccountService'
 import { buildServer, devPorts, SettingsService } from './services/SettingsService'
 
 // Mini launcher Vinheim : une petite fenetre qui met la carte a jour (Cloudflare R2), verifie que tout est pret
-// (nanos world, Steam, serveur) et lance le jeu connecte au serveur. Pas de compte, pas de pages.
+// (nanos world, Steam, serveur) et lance le jeu connecte au serveur. Grande fenetre : profil (compte lie une fois) et
+// actualites du site a droite, pas de pages.
 
 const logger = new Logger()
 const settings = new SettingsService()
@@ -38,6 +40,21 @@ const map = new MapService({
   log: message => void logger.write('info', message),
   userAgent: `VinheimLauncher/${app.getVersion()}`
 })
+// Jeton du compte : chiffre par Windows (safeStorage) dans le dossier du launcher, jamais en clair
+const tokenFile = path.join(app.getPath('userData'), 'account.bin')
+const account = new AccountService({
+  panelUrl: community.panelUrl,
+  store: {
+    read: async () => safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(await readFile(tokenFile)) : null,
+    write: async token => {
+      if (!token) { await rm(tokenFile, { force: true }); return }
+      if (!safeStorage.isEncryptionAvailable()) throw new Error('chiffrement indisponible')
+      await writeFile(tokenFile, safeStorage.encryptString(token))
+    }
+  },
+  openUrl: url => shell.openExternal(url),
+  log: message => void logger.write('warning', message)
+})
 const updater = new LauncherUpdateService(state => mainWindow?.webContents.send(IPC.updateChanged, state), message => void logger.write('warning', message))
 
 // Apercus pour les captures (npm run dev seulement, jamais dans un build) : VINHEIM_PREVIEW=update|scan|ready|problem|disk|maj|majprete
@@ -52,6 +69,7 @@ const PREVIEW_MAP: Record<string, MapState> = {
 const PREVIEW_UPDATE: Record<string, UpdateState> = { maj: { status: 'downloading', version: '0.4.3', percent: 37 }, majprete: { status: 'ready', version: '0.4.3' } }
 const PREVIEW_GAME: GameDetection = { steamFound: true, installed: true, appId: '2189700', appName: 'nanos world Playtest' }
 const PREVIEW_SERVER: ServerStatus = { online: true, players: 12, maxPlayers: 64, latency: 28 }
+const PREVIEW_PROFILE: ProfileState = { status: 'linked', profile: { name: 'Yassi', avatar: null, whitelisted: true, character: { name: 'Ragnar Ulfsson', level: 14, clanName: 'Clan des Loups' } } }
 
 // Sur le PC qui heberge le serveur, l'IP publique ne repond souvent pas depuis chez soi : si elle se tait mais
 // qu'un serveur repond sur ce PC (memes ports), le launcher l'utilise pour le statut et le bouton Jouer.
@@ -117,7 +135,7 @@ function onMapState(state: MapState): void {
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 480, height: 300, resizable: false, maximizable: false, fullscreenable: false, frame: false, show: false,
+    width: 960, height: 580, resizable: false, maximizable: false, fullscreenable: false, frame: false, show: false,
     // Transparente et sans ombre systeme : les bords dechires du cadre du kit se voient sur le bureau
     transparent: true, backgroundColor: '#00000000', hasShadow: false, title: 'Vinheim',
     icon: path.join(__dirname, '../../resources/icon.png'),
@@ -147,6 +165,12 @@ const siteUrl = (process.env.VINHEIM_SITE_URL || DEFAULT_SITE_URL).replace(/\/$/
 
 // Liens ouvrables : Discord, le panel, et le site (bouton Actualites), meme s'il change de domaine un jour
 const allowedLink = (url: string): boolean => isAllowedExternalUrl(url, community.panelUrl) || isAllowedExternalUrl(url, siteUrl)
+
+// Colonne Actualites : epinglees d'abord (ordre du site), 3 au plus ; sans lien propre, la page des actualites
+async function newsList(): Promise<NewsItem[]> {
+  const feed = await community.feed()
+  return (feed.data?.news ?? []).slice(0, 3).map(n => ({ id: n.id, title: n.title, publishedAt: n.publishedAt, url: n.url && allowedLink(n.url) ? n.url : `${siteUrl}/actualites` }))
+}
 
 async function communityLinks(): Promise<{ discord: string; help: string; site: string }> {
   const feed = await community.feed()
@@ -200,6 +224,9 @@ function registerIpc(): void {
     return shell.openExternal(raw)
   })
   ipcMain.handle(IPC.linksCommunity, () => communityLinks())
+  ipcMain.handle(IPC.newsList, () => newsList())
+  ipcMain.handle(IPC.profileState, () => preview ? PREVIEW_PROFILE : account.current())
+  ipcMain.handle(IPC.profileLink, () => account.link())
   ipcMain.handle(IPC.updateState, () => PREVIEW_UPDATE[preview] ?? updater.current())
   ipcMain.handle(IPC.updateInstall, () => updater.install())
   ipcMain.handle(IPC.steamOpen, () => shell.openExternal('steam://open/main'))

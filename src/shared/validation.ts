@@ -52,3 +52,12 @@ export function resolveGameServer(panel: GameServerAddress | null | undefined, b
   const base = panel ? { ...panel, source: 'panel' as const } : { ...build, source: 'build' as const }
   return choice === 'dev' && devPorts ? { ...base, ...devPorts, choice } : { ...base, choice }
 }
+
+// Reponses du site pour le profil (tolerantes, comme le flux public)
+export const linkStartSchema = z.object({ code: z.string().min(4), url: z.string().regex(/^https?:\/\/\S+$/) })
+export const linkPollSchema = z.object({ status: z.enum(['pending', 'expired', 'ok']), token: z.string().optional() })
+export const meSchema = z.object({
+  user: z.object({ name: text, avatar: z.string().regex(/^https:\/\/\S+$/).nullable().catch(null) }),
+  whitelisted: z.boolean().catch(false),
+  character: z.object({ name: text, level: count, clanName: z.string().nullable().catch(null) }).nullable().catch(null)
+})
