@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GameDetection, MapState, NanosState, NewsItem, ProfileState, ServerStatus, UpdateState } from '../../shared/contracts'
 import { computeView, launcherUpdateView, mapLine, serverLine } from '../../shared/status'
 import logo from './assets/vinheim-logo-rouge.png'
+import heroVideo from './assets/kit/fond-menu-loop.webm'
 
 // Launcher Vinheim : une fenetre transparente de 960 x 580 habillee du kit (maquette « grand launcher » du 2026-12-20).
 // A gauche la grande image du kit avec le logo et l'etat (carte, serveur, Boost FPS) ; a droite le profil et les
@@ -163,6 +164,7 @@ export default function App(): React.JSX.Element {
       </div>
 
       <section className="ab hero" aria-live="polite">
+        <video className="hero-bg" src={heroVideo} autoPlay loop muted playsInline preload="auto" aria-hidden="true" />
         <div className={server?.online ? 'srv-pill on' : 'srv-pill'}>
           <span className={server?.online ? 'dot on' : 'dot'} />
           <span>{serverLine(server)}</span>
