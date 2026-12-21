@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type NewsItem, type ProfileState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
+import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type NanosState, type NewsItem, type ProfileState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
 import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
 import { AccountService } from './services/AccountService'
 import { BoostService, type BoostResult } from './services/BoostService'
@@ -10,6 +10,7 @@ import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
 import { LauncherUpdateService } from './services/LauncherUpdateService'
 import { MapService } from './services/MapService'
+import { NanosBranchService } from './services/NanosBranchService'
 import { Logger } from './services/Logger'
 import { ServerStatusService } from './services/ServerStatusService'
 import { pickStatus, ServerHealth } from '../shared/serverHealth'
@@ -26,6 +27,7 @@ const serverStatus = new ServerStatusService()
 const gameLauncher = new GameLauncherService()
 const community = new CommunityService()
 const boost = new BoostService(path.join(app.getPath('userData'), 'boost.json'))
+const nanos = new NanosBranchService(() => gameLauncher.detect(), message => void logger.write('info', message))
 let mainWindow: BrowserWindow | null = null
 // Filet de securite : une erreur imprevue (reseau, librairie) est notee dans le journal au lieu de fermer le launcher
 // sur une fenetre « JavaScript error » ; le telechargement de la carte a ses propres nouveaux essais.
@@ -57,16 +59,25 @@ const account = new AccountService({
 })
 const updater = new LauncherUpdateService(state => mainWindow?.webContents.send(IPC.updateChanged, state), message => void logger.write('warning', message))
 
-// Apercus pour les captures (npm run dev seulement, jamais dans un build) : VINHEIM_PREVIEW=update|scan|ready|problem|disk|maj|majprete
+// Apercus pour les captures (npm run dev seulement, jamais dans un build) : VINHEIM_PREVIEW=update|scan|ready|problem|disk|maj|majprete|branche|nanosmaj|nanosbloque
 const preview = !app.isPackaged ? process.env.VINHEIM_PREVIEW ?? '' : ''
 const PREVIEW_MAP: Record<string, MapState> = {
   update: { status: 'downloading', version: '4', name: 'VinlandHiver', doneBytes: 1.24 * 1024 ** 3, totalBytes: 4.6 * 1024 ** 3, bytesPerSecond: 11.8 * 1024 ** 2, folder: 'D:' },
   ready: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' },
   scan: { status: 'scanning', version: '4', name: 'VinlandHiver', doneBytes: 2.9 * 1024 ** 3, totalBytes: 4.6 * 1024 ** 3, folder: 'D:' },
   problem: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' },
-  disk: { status: 'error', reason: 'disk', needBytes: 3.2 * 1024 ** 3, message: '', folder: 'D:' }
+  disk: { status: 'error', reason: 'disk', needBytes: 3.2 * 1024 ** 3, message: '', folder: 'D:' },
+  branche: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' },
+  nanosmaj: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' },
+  nanosbloque: { status: 'ready', version: '4', name: 'VinlandHiver', folder: 'D:' }
 }
 const PREVIEW_UPDATE: Record<string, UpdateState> = { maj: { status: 'downloading', version: '0.4.3', percent: 37 }, majprete: { status: 'ready', version: '0.4.3' } }
+const PREVIEW_NANOS: Record<string, NanosState> = {
+  branche: { status: 'branch', steamOpen: true, percent: null, stalled: false, written: false, buildId: '27338871', betaKey: '' },
+  nanosmaj: { status: 'updating', steamOpen: true, percent: 42, stalled: false, written: false, buildId: '27338871', betaKey: 'bleeding-edge' },
+  nanosbloque: { status: 'updating', steamOpen: true, percent: null, stalled: true, written: false, buildId: '27338871', betaKey: 'bleeding-edge' }
+}
+const PREVIEW_NANOS_OK: NanosState = { status: 'ok', steamOpen: true, percent: null, stalled: false, written: false }
 const PREVIEW_GAME: GameDetection = { steamFound: true, installed: true, appId: '2189700', appName: 'nanos world Playtest' }
 const PREVIEW_SERVER: ServerStatus = { online: true, players: 12, maxPlayers: 64, latency: 28 }
 const PREVIEW_PROFILE: ProfileState = { status: 'linked', profile: { name: 'Yassi', avatar: null, whitelisted: true, character: { name: 'Ragnar Ulfsson', level: 14, clanName: 'Clan des Loups' } } }
@@ -205,6 +216,10 @@ function registerIpc(): void {
     if (mapState.status === 'missing' || mapState.status === 'outdated') { void map.download(); return { success: false, message: 'Des fichiers de la carte sont abîmés ou manquants : réparation en cours.' } }
     if (mapState.status !== 'ready' && mapState.status !== 'disabled' && !preview) return { success: false, message: 'La carte n’est pas prête. Réessaie dans un instant.' }
     if (!steamRunning()) return { success: false, message: 'Ouvre Steam, puis Réessayer.' }
+    // Le serveur tourne en bleeding-edge : un nanos world sur une autre branche ou pas a jour ne pourrait pas s'y connecter
+    const branch = preview ? PREVIEW_NANOS[preview] ?? PREVIEW_NANOS_OK : await nanos.state()
+    if (branch.status === 'branch') return { success: false, message: 'Passe nanos world Playtest sur la version bêta bleeding-edge dans Steam.' }
+    if (branch.status === 'updating') return { success: false, message: 'Attends la fin de la mise à jour de nanos world dans Steam.' }
     const [prefs, server] = await Promise.all([settings.get(), currentServer()])
     const boosted = await syncBoost(prefs.boostFps)
     const result = await gameLauncher.launch(CONNECT_ARGS, server)
@@ -231,6 +246,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.updateInstall, () => updater.install())
   ipcMain.handle(IPC.steamOpen, () => shell.openExternal('steam://open/main'))
   ipcMain.handle(IPC.steamRunning, () => steamRunning())
+  ipcMain.handle(IPC.nanosState, () => preview ? PREVIEW_NANOS[preview] ?? PREVIEW_NANOS_OK : nanos.state())
+  ipcMain.handle(IPC.nanosOpenBranch, () => nanos.openBranch())
+  ipcMain.handle(IPC.nanosForceUpdate, () => nanos.forceUpdate())
   ipcMain.handle(IPC.mapState, () => PREVIEW_MAP[preview] ?? map.current())
   ipcMain.handle(IPC.mapDownload, () => {
     if (PREVIEW_MAP[preview]) return PREVIEW_MAP[preview]

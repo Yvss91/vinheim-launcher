@@ -26,6 +26,7 @@ const api: VinheimDesktopApi = {
   steam: { open: () => ipcRenderer.invoke(IPC.steamOpen), running: () => ipcRenderer.invoke(IPC.steamRunning) },
   profile: { state: () => ipcRenderer.invoke(IPC.profileState), link: () => ipcRenderer.invoke(IPC.profileLink) },
   news: { list: () => ipcRenderer.invoke(IPC.newsList) },
+  nanos: { state: () => ipcRenderer.invoke(IPC.nanosState), openBranch: () => ipcRenderer.invoke(IPC.nanosOpenBranch), forceUpdate: () => ipcRenderer.invoke(IPC.nanosForceUpdate) },
   map: {
     state: () => ipcRenderer.invoke(IPC.mapState),
     download: () => ipcRenderer.invoke(IPC.mapDownload),

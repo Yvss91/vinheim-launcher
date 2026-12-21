@@ -4,6 +4,10 @@ export type SteamAccount = { steamId: string; source: 'active' | 'recent' } | nu
 
 export type GameDetection = { steamFound: boolean; installed: boolean; appId?: string; appName?: string; libraryPath?: string }
 export type LaunchResult = { success: boolean; message: string }
+// Branche Steam de nanos world (shared/nanosBranch.ts) : ok = bleeding-edge et a jour ; branch = mauvaise branche ;
+// updating = Steam doit encore telecharger ; unknown = manifeste illisible (JOUER n'est pas bloque).
+// stalled = mise a jour en attente que Steam ne lance pas tout seul ; written = le launcher a pose la branche (Steam ferme)
+export type NanosState = { status: 'ok' | 'branch' | 'updating' | 'unknown'; steamOpen: boolean; percent: number | null; stalled: boolean; written: boolean; buildId?: string; betaKey?: string }
 export type UpdateChannel = 'stable' | 'dev'
 // Serveur vise par Jouer : main = serveur principal, dev = serveur de test (meme machine, autres ports)
 export type ServerChoice = 'main' | 'dev'
@@ -112,7 +116,10 @@ export const IPC = {
   mapChanged: 'map:changed',
   profileState: 'profile:state',
   profileLink: 'profile:link',
-  newsList: 'news:list'
+  newsList: 'news:list',
+  nanosState: 'nanos:state',
+  nanosOpenBranch: 'nanos:open-branch',
+  nanosForceUpdate: 'nanos:force-update'
 } as const
 
 // Bloc profil du grand launcher : compte Discord lie une fois (jeton du site, docs/launcher-api.md du panel)
@@ -137,5 +144,7 @@ export type VinheimDesktopApi = {
   // Profil : etat (jeton garde chiffre sur le PC), liaison du compte par le navigateur
   profile: { state(): Promise<ProfileState>; link(): Promise<ProfileState> }
   news: { list(): Promise<NewsItem[]> }
+  // Branche bleeding-edge de nanos world : etat (relu a chaque appel), page du jeu dans Steam, mise a jour forcee
+  nanos: { state(): Promise<NanosState>; openBranch(): Promise<void>; forceUpdate(): Promise<void> }
   map: { state(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; verify(): Promise<MapState>; onChange(listener: (state: MapState) => void): () => void }
 }

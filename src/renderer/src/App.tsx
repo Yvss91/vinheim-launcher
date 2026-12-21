@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { GameDetection, MapState, NewsItem, ProfileState, ServerStatus, UpdateState } from '../../shared/contracts'
+import type { GameDetection, MapState, NanosState, NewsItem, ProfileState, ServerStatus, UpdateState } from '../../shared/contracts'
 import { computeView, launcherUpdateView, mapLine, serverLine } from '../../shared/status'
 import logo from './assets/vinheim-logo-rouge.png'
 
@@ -22,12 +22,15 @@ export default function App(): React.JSX.Element {
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [profile, setProfile] = useState<ProfileState>({ status: 'none' })
   const [news, setNews] = useState<NewsItem[]>([])
+  const [nanos, setNanos] = useState<NanosState | null>(null)
 
   const refreshGame = useCallback(async () => setGame(await api.game.detect()), [])
   const refreshSteam = useCallback(async () => setSteamRunning(await api.steam.running()), [])
   const refreshServer = useCallback(async () => setServer(await api.server.status()), [])
   const refreshProfile = useCallback(async () => setProfile(await api.profile.state()), [])
   const refreshNews = useCallback(async () => setNews(await api.news.list().catch(() => [])), [])
+  // Branche et mise a jour de nanos world : appmanifest relu toutes les 3 s (barre de progression pendant que Steam telecharge)
+  const refreshNanos = useCallback(async () => setNanos(await api.nanos.state()), [])
 
   useEffect(() => {
     const off = api.map.onChange(setMap)
@@ -36,13 +39,14 @@ export default function App(): React.JSX.Element {
     void api.update.state().then(setUpdate)
     void api.map.state().then(setMap)
     void api.boost.state().then(setBoost)
-    void refreshGame(); void refreshSteam(); void refreshServer(); void refreshProfile(); void refreshNews()
+    void refreshGame(); void refreshSteam(); void refreshServer(); void refreshProfile(); void refreshNews(); void refreshNanos()
     void api.links.community().then(setLinks).catch(() => setLinks(null))
     const steamTimer = setInterval(() => void refreshSteam(), 5_000)
     const serverTimer = setInterval(() => void refreshServer(), 20_000)
     const gameTimer = setInterval(() => void refreshGame(), 15_000)
     // Profil et actualites : relus toutes les minutes (le site limite deja ses appels)
     const siteTimer = setInterval(() => { void refreshProfile(); void refreshNews() }, 60_000)
+    const nanosTimer = setInterval(() => void refreshNanos(), 3_000)
     // Le PC retrouve internet (wifi revenu, cable rebranche) : statut relu tout de suite, et la carte reprend seule si
     // c'est une coupure qui l'avait arretee (sans attendre le nouvel essai automatique d'une minute)
     const onOnline = (): void => {
@@ -50,8 +54,8 @@ export default function App(): React.JSX.Element {
       void api.map.state().then(state => { if (state.status === 'error' && state.reason === 'network') void api.map.download() })
     }
     window.addEventListener('online', onOnline)
-    return () => { off(); offUpdate(); clearInterval(steamTimer); clearInterval(serverTimer); clearInterval(gameTimer); clearInterval(siteTimer); window.removeEventListener('online', onOnline) }
-  }, [refreshGame, refreshSteam, refreshServer, refreshProfile, refreshNews])
+    return () => { off(); offUpdate(); clearInterval(steamTimer); clearInterval(serverTimer); clearInterval(gameTimer); clearInterval(siteTimer); clearInterval(nanosTimer); window.removeEventListener('online', onOnline) }
+  }, [refreshGame, refreshSteam, refreshServer, refreshProfile, refreshNews, refreshNanos])
 
   // Liaison en cours : on redemande l'etat toutes les 2 s jusqu'a la fin
   useEffect(() => {
@@ -61,7 +65,7 @@ export default function App(): React.JSX.Element {
   }, [profile.status, refreshProfile])
   const linkAccount = (): void => { void api.profile.link().then(setProfile) }
 
-  const view = useMemo(() => computeView({ game, map, steamRunning, server }), [game, map, steamRunning, server])
+  const view = useMemo(() => computeView({ game, map, steamRunning, server, nanos }), [game, map, steamRunning, server, nanos])
   const upd = useMemo(() => launcherUpdateView(update), [update])
   useEffect(() => { if (view.phase !== 'ready') setNotice(null) }, [view.phase])
 
@@ -76,17 +80,20 @@ export default function App(): React.JSX.Element {
         setNotice(result.message)
         return
       }
+      if (view.phase === 'update' && view.force) { await api.nanos.forceUpdate(); return }
       if (view.phase !== 'problem') return
       if (view.action === 'install') await api.game.install()
       else if (view.action === 'steam') await api.steam.open()
+      else if (view.action === 'branch') await api.nanos.openBranch()
       // REESSAYER : on relit tout, et on relance la carte si c'est elle qui coincait
-      await Promise.all([refreshGame(), refreshSteam(), refreshServer()])
+      await Promise.all([refreshGame(), refreshSteam(), refreshServer(), refreshNanos()])
       if (map.status === 'error') await api.map.download()
     } finally { setBusy(false) }
   }
 
-  const mainLabel = upd?.phase === 'ready' ? 'METTRE À JOUR' : upd ? 'MISE À JOUR…' : view.phase === 'problem' ? (view.action === 'install' ? 'INSTALLER' : view.action === 'steam' ? 'OUVRIR STEAM' : 'RÉESSAYER') : 'JOUER'
-  const mainDisabled = upd ? busy || upd.phase !== 'ready' : busy || view.phase === 'update' || view.phase === 'checking'
+  const forceNanos = view.phase === 'update' && Boolean(view.force)
+  const mainLabel = upd?.phase === 'ready' ? 'METTRE À JOUR' : upd ? 'MISE À JOUR…' : forceNanos ? 'FORCER LA MAJ' : view.phase === 'problem' ? (view.action === 'install' ? 'INSTALLER' : view.action === 'steam' || view.action === 'branch' ? 'OUVRIR STEAM' : 'RÉESSAYER') : 'JOUER'
+  const mainDisabled = upd ? busy || upd.phase !== 'ready' : busy || (view.phase === 'update' && !forceNanos) || view.phase === 'checking'
   const open = (url: string | undefined): void => { if (url) void api.links.open(url) }
   // Verification complete a la demande : seulement quand la carte est installee et que rien d'autre ne tourne
   const canVerify = !upd && (map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt'))
@@ -115,7 +122,7 @@ export default function App(): React.JSX.Element {
   }, [])
 
   // Bandeau titre : l'etat courant en majuscules
-  const title = upd ? 'MISE À JOUR DU LAUNCHER' : view.phase === 'problem' ? view.title.toUpperCase() : view.phase === 'ready' ? 'PRÊT À JOUER' : mapTitle(map)
+  const title = upd ? 'MISE À JOUR DU LAUNCHER' : view.phase === 'problem' ? view.title.toUpperCase() : view.phase === 'ready' ? 'PRÊT À JOUER' : view.phase === 'update' && view.title ? view.title : mapTitle(map)
   const version = 'version' in map && map.version ? `Carte v${map.version}` : ''
   const retrying = map.status === 'downloading' && Boolean(map.retryInSeconds)
 
@@ -136,7 +143,7 @@ export default function App(): React.JSX.Element {
     panel = message(upd.line, upd.sub)
   } else if (view.phase === 'update') {
     const pause = view.canPause ? <button className="key" onClick={() => void (view.paused ? api.map.download() : api.map.pause())}>{view.paused ? 'REPRENDRE' : 'PAUSE'}</button> : null
-    panel = progress(retrying || !version ? view.line : version, pause, view.percent, view.detail)
+    panel = progress(view.title || retrying || !version ? view.line : version, pause, view.percent, view.detail)
   } else if (view.phase === 'problem') {
     panel = message(view.solution)
   } else if (view.phase === 'ready') {
