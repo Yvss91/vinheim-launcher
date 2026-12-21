@@ -155,11 +155,12 @@ export default function App(): React.JSX.Element {
   return (
     <div className={!upd && view.phase === 'problem' ? 'win problem' : 'win'}>
       <div className="ab fr" />
+      <div className={title.length > 40 ? 'ab ti long' : 'ab ti'}>{title}</div>
+      {/* Apres le titre : sa zone de deplacement (app-region: drag) avalerait sinon les clics sur ces boutons */}
       <div className="wc">
         <button aria-label="Réduire" onClick={() => void api.window.minimize()}>—</button>
         <button aria-label="Fermer" onClick={() => void api.window.close()}>✕</button>
       </div>
-      <div className={title.length > 40 ? 'ab ti long' : 'ab ti'}>{title}</div>
 
       <section className="ab hero" aria-live="polite">
         <div className={server?.online ? 'srv-pill on' : 'srv-pill'}>
