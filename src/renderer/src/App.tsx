@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { GameDetection, MapState, ServerStatus, UpdateState } from '../../shared/contracts'
+import type { GameDetection, MapState, NewsItem, ProfileState, ServerStatus, UpdateState } from '../../shared/contracts'
 import { computeView, launcherUpdateView, mapLine, serverLine } from '../../shared/status'
 import logo from './assets/vinheim-logo-rouge.png'
 
-// Mini launcher Vinheim : une seule petite fenetre transparente habillee du kit (docs/maquette-kit, choix B). Trois etats (mise a jour, pret, probleme), decides par
-// shared/status.ts. JOUER reste grise tant que la carte n'est pas complete et verifiee.
+// Launcher Vinheim : une fenetre transparente de 960 x 580 habillee du kit (maquette « grand launcher » du 2026-12-20).
+// A gauche la grande image du kit avec le logo et l'etat (carte, serveur, Boost FPS) ; a droite le profil et les
+// actualites du site. Trois etats (mise a jour, pret, probleme), decides par shared/status.ts. JOUER reste grise tant
+// que la carte n'est pas complete et verifiee.
+declare const __APP_VERSION__: string
 const api = window.vinheim
 
 export default function App(): React.JSX.Element {
@@ -17,10 +20,14 @@ export default function App(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [boost, setBoost] = useState<boolean | null>(null)
   const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [profile, setProfile] = useState<ProfileState>({ status: 'none' })
+  const [news, setNews] = useState<NewsItem[]>([])
 
   const refreshGame = useCallback(async () => setGame(await api.game.detect()), [])
   const refreshSteam = useCallback(async () => setSteamRunning(await api.steam.running()), [])
   const refreshServer = useCallback(async () => setServer(await api.server.status()), [])
+  const refreshProfile = useCallback(async () => setProfile(await api.profile.state()), [])
+  const refreshNews = useCallback(async () => setNews(await api.news.list().catch(() => [])), [])
 
   useEffect(() => {
     const off = api.map.onChange(setMap)
@@ -29,11 +36,13 @@ export default function App(): React.JSX.Element {
     void api.update.state().then(setUpdate)
     void api.map.state().then(setMap)
     void api.boost.state().then(setBoost)
-    void refreshGame(); void refreshSteam(); void refreshServer()
+    void refreshGame(); void refreshSteam(); void refreshServer(); void refreshProfile(); void refreshNews()
     void api.links.community().then(setLinks).catch(() => setLinks(null))
     const steamTimer = setInterval(() => void refreshSteam(), 5_000)
     const serverTimer = setInterval(() => void refreshServer(), 20_000)
     const gameTimer = setInterval(() => void refreshGame(), 15_000)
+    // Profil et actualites : relus toutes les minutes (le site limite deja ses appels)
+    const siteTimer = setInterval(() => { void refreshProfile(); void refreshNews() }, 60_000)
     // Le PC retrouve internet (wifi revenu, cable rebranche) : statut relu tout de suite, et la carte reprend seule si
     // c'est une coupure qui l'avait arretee (sans attendre le nouvel essai automatique d'une minute)
     const onOnline = (): void => {
@@ -41,8 +50,16 @@ export default function App(): React.JSX.Element {
       void api.map.state().then(state => { if (state.status === 'error' && state.reason === 'network') void api.map.download() })
     }
     window.addEventListener('online', onOnline)
-    return () => { off(); offUpdate(); clearInterval(steamTimer); clearInterval(serverTimer); clearInterval(gameTimer); window.removeEventListener('online', onOnline) }
-  }, [refreshGame, refreshSteam, refreshServer])
+    return () => { off(); offUpdate(); clearInterval(steamTimer); clearInterval(serverTimer); clearInterval(gameTimer); clearInterval(siteTimer); window.removeEventListener('online', onOnline) }
+  }, [refreshGame, refreshSteam, refreshServer, refreshProfile, refreshNews])
+
+  // Liaison en cours : on redemande l'etat toutes les 2 s jusqu'a la fin
+  useEffect(() => {
+    if (profile.status !== 'linking') return
+    const timer = setInterval(() => void refreshProfile(), 2_000)
+    return () => clearInterval(timer)
+  }, [profile.status, refreshProfile])
+  const linkAccount = (): void => { void api.profile.link().then(setProfile) }
 
   const view = useMemo(() => computeView({ game, map, steamRunning, server }), [game, map, steamRunning, server])
   const upd = useMemo(() => launcherUpdateView(update), [update])
@@ -102,6 +119,16 @@ export default function App(): React.JSX.Element {
   const version = 'version' in map && map.version ? `Carte v${map.version}` : ''
   const retrying = map.status === 'downloading' && Boolean(map.retryInSeconds)
 
+  // Boost FPS : interrupteur du kit ancre en bas a gauche du hero, quand tout est pret
+  const boostSwitch = canBoost
+    ? (
+      <button className={boost ? 'bf-box on' : 'bf-box'} role="switch" aria-checked={boost} disabled={busy} onClick={toggleBoost}>
+        <i />
+        <span className="bf-txt"><b>Boost FPS</b><span>{boost ? 'Activé' : 'Coupé'}</span></span>
+      </button>
+    )
+    : null
+
   let panel: React.JSX.Element
   if (upd?.phase === 'downloading') {
     panel = progress(upd.line, null, upd.percent, 'le launcher redémarre juste après')
@@ -113,40 +140,82 @@ export default function App(): React.JSX.Element {
   } else if (view.phase === 'problem') {
     panel = message(view.solution)
   } else if (view.phase === 'ready') {
-    panel = message(notice ?? 'Carte à jour', serverLine(server), Boolean(server?.online))
+    panel = message(notice ?? 'Carte à jour', notice ? undefined : 'Prête au lancement')
   } else {
     panel = message(view.line)
   }
 
   return (
-    <div className="win">
+    <div className={!upd && view.phase === 'problem' ? 'win problem' : 'win'}>
       <div className="ab fr" />
       <div className="wc">
         <button aria-label="Réduire" onClick={() => void api.window.minimize()}>—</button>
         <button aria-label="Fermer" onClick={() => void api.window.close()}>✕</button>
       </div>
-      <div className={title.length > 26 ? 'ab ti long' : 'ab ti'}>{title}</div>
+      <div className={title.length > 40 ? 'ab ti long' : 'ab ti'}>{title}</div>
 
-      <section className="ab in" aria-live="polite">{panel}</section>
-      {/* Boost FPS : interrupteur du kit (ecran Options) en haut a droite du panneau, quand tout est pret */}
-      {canBoost && (
-        <button className={boost ? 'ab bf on' : 'ab bf'} role="switch" aria-checked={boost} disabled={busy} onClick={toggleBoost}>
-          <span>Boost FPS</span><i />
-        </button>
-      )}
+      <section className="ab hero" aria-live="polite">
+        <div className={server?.online ? 'srv-pill on' : 'srv-pill'}>
+          <span className={server?.online ? 'dot on' : 'dot'} />
+          <span>{serverLine(server)}</span>
+        </div>
+        {panel}
+        {boostSwitch}
+      </section>
 
+      {/* Profil : compte lie une fois dans le navigateur ; sinon un bouton pour le lier */}
+      <section className={profile.status === 'linked' ? 'ab pf' : 'ab pf unlinked'}>
+        {profile.status === 'linked' ? (
+          <>
+            {profile.profile.avatar ? <img className="av" src={profile.profile.avatar} alt="" draggable={false} /> : <span className="av">{(profile.profile.character?.name || profile.profile.name).slice(0, 1).toUpperCase()}</span>}
+            <div className="pi">
+              <div className="pi-top">
+                <b>{profile.profile.name}</b>
+                {profile.profile.whitelisted && <span className="wl">Whitelisté</span>}
+              </div>
+              {profile.profile.character && <span className="pi-char">{profile.profile.character.name} · Niv. {profile.profile.character.level}</span>}
+              {profile.profile.character?.clanName && <span className="pi-clan">{profile.profile.character.clanName}</span>}
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="pf-hint">Lie ton compte Discord pour afficher ton perso</p>
+            <button className="link" onClick={linkAccount} disabled={profile.status === 'linking'}>
+              {profile.status === 'linking' ? 'Valide dans ton navigateur…' : 'Connecter mon compte'}
+            </button>
+          </>
+        )}
+      </section>
+
+      {/* Actualites du site : un clic ouvre la nouvelle */}
+      <section className="ab nw">
+        <div className="nw-head">
+          <h2>ACTUALITÉS</h2>
+          <span>vinheim.fr</span>
+        </div>
+        {news.map(n => (
+          <button key={n.id} className="it" onClick={() => open(n.url)}>
+            <span className="it-body">
+              <b>{n.title}</b>
+              <span className="dt">{newsDate(n.publishedAt)}</span>
+            </span>
+            <span className="chev" aria-hidden="true">›</span>
+          </button>
+        ))}
+      </section>
+
+      {!mainDisabled && <div className="glow-b1" aria-hidden="true" />}
       <button className={mainLabel.length > 6 ? 'ab bt b1 long' : 'ab bt b1'} disabled={mainDisabled} onClick={() => void onMain()}>
         {mainLabel}<span className="key">ENTRÉE</span>
       </button>
-      {/* Aide = le Discord (salon d'aide si configure) */}
-      <button className="ab bt b2" onClick={() => open(links?.site)} disabled={!links}>Actualités</button>
+      {/* Mon espace = l'espace joueur du site ; Aide = le Discord (salon d'aide si configure) */}
+      <button className="ab bt b2" onClick={() => open(links ? `${links.site}/compte` : undefined)} disabled={!links}>Mon espace</button>
       <button className="ab bt b3" onClick={() => open(links?.help)} disabled={!links}>Aide</button>
 
       <footer className="ab ft">
-        {/* Pret : le serveur est deja dans le panneau */}
-        <span>{!upd && view.phase === 'ready' ? '' : <span className={server?.online ? 'on' : undefined}>{serverLine(server)}</span>}</span>
+        <span className="ver">Vinheim Launcher · v{__APP_VERSION__}</span>
         <span className="r">
-          {canVerify && <><button className="u" onClick={verify}><span className="key">V</span>Vérifier les fichiers</button><span>·</span></>}
+          {canVerify && <><button className="u" onClick={verify}><span className="key">V</span>Vérifier les fichiers</button><span className="sep">·</span></>}
           <span>{mapLine(map)}</span>
         </span>
       </footer>
@@ -154,25 +223,33 @@ export default function App(): React.JSX.Element {
   )
 }
 
-function message(text: string, sub?: string, online = false): React.JSX.Element {
+function message(text: string, sub?: string): React.JSX.Element {
   return (
-    <>
+    <div className="hc">
       <img className="logo" src={logo} alt="Vinheim" draggable={false} />
       <p className="m">{text}</p>
-      {sub && <p className={online ? 'sub on' : 'sub'}>{sub}</p>}
-    </>
+      {sub && <p className="sub">{sub}</p>}
+    </div>
   )
+}
+
+// Date courte d'une nouvelle : « 18 déc. »
+function newsDate(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
 }
 
 function progress(label: string, action: React.JSX.Element | null, percent: number | null, detail: string): React.JSX.Element {
   const value = percent ?? 0
   return (
     <>
-      <img className="logo small" src={logo} alt="Vinheim" draggable={false} />
+      <div className="hc top"><img className="logo maj" src={logo} alt="Vinheim" draggable={false} /></div>
       <div className="prog">
         <div className="prow head"><span className="m">{label}</span>{action}</div>
-        <div className="trk" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}><i style={{ width: `${value}%` }} /></div>
-        <div className="prow"><span>{percent !== null ? `${percent} %` : ''}</span><span>{detail}</span></div>
+        <div className="kit-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
+          <div className="kit-bar-clip"><div className="kit-bar-fill" style={{ width: `${value}%` }} /></div>
+        </div>
+        <div className="prow"><span className="pct">{percent !== null ? `${percent} %` : ''}</span><span>{detail}</span></div>
       </div>
     </>
   )

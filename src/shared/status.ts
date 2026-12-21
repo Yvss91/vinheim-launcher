@@ -66,7 +66,7 @@ export function computeView({ game, map, steamRunning, server }: ViewInput): Lau
       break
   }
 
-  if (steamRunning === false) return problem('steam', 'Steam est fermé', 'Ouvre Steam, puis Réessayer.', 'steam')
+  if (steamRunning === false) return problem('steam', 'Steam est fermé', 'Steam doit être ouvert pour lancer Vinheim.', 'steam')
   if (server && !server.online) return problem('server', 'Le serveur ne répond pas', 'Le serveur redémarre, réessaie dans quelques minutes.')
   return { phase: 'ready', line: 'Prêt à jouer' }
 }

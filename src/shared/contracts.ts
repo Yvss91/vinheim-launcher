@@ -109,8 +109,17 @@ export const IPC = {
   mapDownload: 'map:download',
   mapPause: 'map:pause',
   mapVerify: 'map:verify',
-  mapChanged: 'map:changed'
+  mapChanged: 'map:changed',
+  profileState: 'profile:state',
+  profileLink: 'profile:link',
+  newsList: 'news:list'
 } as const
+
+// Bloc profil du grand launcher : compte Discord lie une fois (jeton du site, docs/launcher-api.md du panel)
+export type Profile = { name: string; avatar: string | null; whitelisted: boolean; character: { name: string; level: number; clanName: string | null } | null }
+export type ProfileState = { status: 'none' } | { status: 'linking' } | { status: 'linked'; profile: Profile }
+// Colonne Actualites : les 3 dernieres nouvelles du site, un clic ouvre la nouvelle
+export type NewsItem = { id: string; title: string; publishedAt: string; url: string }
 
 // Ce que la fenetre du mini launcher (renderer/App.tsx) peut demander au processus principal
 export type VinheimDesktopApi = {
@@ -125,5 +134,8 @@ export type VinheimDesktopApi = {
   update: { state(): Promise<UpdateState>; install(): Promise<void>; onChange(listener: (state: UpdateState) => void): () => void }
   // open = ouvre le client Steam ; running = Steam ouvert et connecte sur ce PC (necessaire pour lancer nanos world)
   steam: { open(): Promise<void>; running(): Promise<boolean> }
+  // Profil : etat (jeton garde chiffre sur le PC), liaison du compte par le navigateur
+  profile: { state(): Promise<ProfileState>; link(): Promise<ProfileState> }
+  news: { list(): Promise<NewsItem[]> }
   map: { state(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; verify(): Promise<MapState>; onChange(listener: (state: MapState) => void): () => void }
 }
