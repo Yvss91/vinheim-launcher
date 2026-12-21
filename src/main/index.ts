@@ -80,7 +80,13 @@ const PREVIEW_NANOS: Record<string, NanosState> = {
 const PREVIEW_NANOS_OK: NanosState = { status: 'ok', steamOpen: true, percent: null, stalled: false, written: false }
 const PREVIEW_GAME: GameDetection = { steamFound: true, installed: true, appId: '2189700', appName: 'nanos world Playtest' }
 const PREVIEW_SERVER: ServerStatus = { online: true, players: 12, maxPlayers: 64, latency: 28 }
-const PREVIEW_PROFILE: ProfileState = { status: 'linked', profile: { name: 'Yassi', avatar: null, whitelisted: true, character: { name: 'Ragnar Ulfsson', level: 14, clanName: 'Clan des Loups' } } }
+const PREVIEW_PROFILE: ProfileState = { status: 'linked', profile: { name: 'Bjorn', avatar: null, whitelisted: true, character: { name: 'Bjorn Ironside', level: 14, clanName: 'Clan Hrafn' } } }
+const PREVIEW_NEWS: NewsItem[] = [
+  { id: 'p1', title: 'Port de Kattegat', publishedAt: '2026-12-18T12:00:00Z', url: 'https://vinheim.fr/actualites', tag: 'Mise à jour' },
+  { id: 'p2', title: 'Siège & Clans', publishedAt: '2026-12-14T12:00:00Z', url: 'https://vinheim.fr/actualites', tag: 'Événement' },
+  { id: 'p3', title: 'Recrutement Staff', publishedAt: '2026-12-10T12:00:00Z', url: 'https://vinheim.fr/actualites', tag: 'Recrutement' },
+  { id: 'p4', title: 'Refonte Combat', publishedAt: '2026-12-06T12:00:00Z', url: 'https://vinheim.fr/actualites', tag: 'Combat' }
+]
 
 // Sur le PC qui heberge le serveur, l'IP publique ne repond souvent pas depuis chez soi : si elle se tait mais
 // qu'un serveur repond sur ce PC (memes ports), le launcher l'utilise pour le statut et le bouton Jouer.
@@ -146,13 +152,18 @@ function onMapState(state: MapState): void {
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 960, height: 580, resizable: false, maximizable: false, fullscreenable: false, frame: false, show: false,
-    // Transparente et sans ombre systeme : les bords dechires du cadre du kit se voient sur le bureau
+    width: 1120, height: 640, resizable: false, maximizable: false, fullscreenable: false, frame: false, show: false,
+    focusable: !process.env.VINHEIM_CAPTURE,
+    // Transparente et sans ombre systeme : silhouette sculptee du launcher visible sur le bureau
     transparent: true, backgroundColor: '#00000000', hasShadow: false, title: 'Vinheim',
     icon: path.join(__dirname, '../../resources/icon.png'),
     webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false }
   })
-  mainWindow.once('ready-to-show', () => { mainWindow?.show(); void capture() })
+  mainWindow.once('ready-to-show', () => {
+    if (process.env.VINHEIM_CAPTURE) mainWindow?.showInactive()
+    else mainWindow?.show()
+    void capture()
+  })
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (allowedLink(url)) void shell.openExternal(url)
     return { action: 'deny' }
@@ -177,10 +188,19 @@ const siteUrl = (process.env.VINHEIM_SITE_URL || DEFAULT_SITE_URL).replace(/\/$/
 // Liens ouvrables : Discord, le panel, et le site (bouton Actualites), meme s'il change de domaine un jour
 const allowedLink = (url: string): boolean => isAllowedExternalUrl(url, community.panelUrl) || isAllowedExternalUrl(url, siteUrl)
 
-// Colonne Actualites : epinglees d'abord (ordre du site), 3 au plus ; sans lien propre, la page des actualites
+// Bandeau Actualites : epinglees d'abord (ordre du site), 4 au plus ; sans lien propre, la page des actualites
 async function newsList(): Promise<NewsItem[]> {
+  if (preview) return PREVIEW_NEWS
   const feed = await community.feed()
-  return (feed.data?.news ?? []).slice(0, 3).map(n => ({ id: n.id, title: n.title, publishedAt: n.publishedAt, url: n.url && allowedLink(n.url) ? n.url : `${siteUrl}/actualites` }))
+  return (feed.data?.news ?? []).slice(0, 4).map(n => ({
+    id: n.id,
+    title: n.title,
+    publishedAt: n.publishedAt,
+    url: n.url && allowedLink(n.url) ? n.url : `${siteUrl}/actualites`,
+    tag: n.tag || undefined,
+    imageUrl: n.imageUrl && /^https?:\/\//i.test(n.imageUrl) ? n.imageUrl : undefined,
+    excerpt: n.excerpt || undefined
+  }))
 }
 
 async function communityLinks(): Promise<{ discord: string; help: string; site: string }> {
@@ -209,6 +229,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.gameDetect, () => preview ? PREVIEW_GAME : gameLauncher.detect())
   ipcMain.handle(IPC.gameInstall, () => gameLauncher.install())
   ipcMain.handle(IPC.gameLaunch, async () => {
+    if (preview) return { success: false, message: 'Aperçu actif : lancement désactivé.' }
     // JOUER refuse tant que la carte n'est pas complete ET verifiee : controle rapide de tous les fichiers juste avant
     // (taille + date, re-hash de ceux qui ont change) ; un fichier abime ou manquant part au retelechargement
     if (map.busy()) return { success: false, message: 'Attends la fin de la mise à jour de la carte.' }
