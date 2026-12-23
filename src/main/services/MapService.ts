@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, statSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, rmdir, stat, statfs, writeFile } from 'node:fs/promises'
 import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
 import type { MapManifest, MapManifestFile, MapProblem, MapRetryReason, MapState } from '../../shared/contracts'
-import { emptyMapRecord, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, type LocalMapRecord } from '../../shared/map'
+import { emptyMapRecord, isGameManaged, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, safeRelativePath, type LocalMapRecord } from '../../shared/map'
 import { backoffMs, parseRetryAfter, RequestPacer, requestsPerSecondFor, sleep } from './requestPacer'
 
-// Telechargement de la map de Vinheim (Cloudflare R2) dans <nanos world>/Assets, avec garde-fous :
-// - tout arrive d'abord dans <nanos world>/.vinheim-maj (meme disque) : l'ancienne carte reste en place et jouable
+// Telechargement de la map de Vinheim (Cloudflare R2) dans <nanos world>/Server/Assets, avec garde-fous :
+// (nanos world ne lit et n'ecrit ses packs que la, meme chez un joueur. Jusqu'a la 0.4.20 la carte allait dans
+//  <nanos world>/Assets : le jeu ne la voyait pas et la retelechargeait depuis le serveur, plusieurs Go. Voir adopt().)
+// - tout arrive d'abord dans <nanos world>/Server/.vinheim-maj (meme disque) : l'ancienne carte reste en place et jouable
 //   tant que la nouvelle n'est pas complete ET verifiee ; la bascule (renommages) se fait a la toute fin ;
 // - chaque fichier s'ecrit en .part ; une coupure, une pause ou un redemarrage du PC reprend au meme octet
 //   (requete HTTP « Range »), sans retelecharger ce qui est deja la ;
@@ -53,6 +55,7 @@ const DISK_MARGIN = 256 * 1024 * 1024
 const STAGING = '.vinheim-maj'
 // 6 a la fois : remplit une fibre. La limite de r2.dev porte sur le nombre de requetes, tenue par RequestPacer.
 const DOWNLOAD_CONCURRENCY = 6
+const ADOPT_CONCURRENCY = 6
 // passages d'un fichier dans la liste (avec tous ses essais a chaque fois) avant de le declarer perdu
 const FILE_ROUNDS = 3
 // serveur qui ne fait que refuser (429) pendant tout ce temps, sans un seul octet : on arrete
@@ -99,7 +102,8 @@ export class MapService {
   }
 
   current(): MapState { return this.state }
-  folder(): string | null { return this.options.gameFolder() }
+  // dossier ou nanos world range ses packs ; les chemins du manifeste (Assets/...) partent de la
+  folder(): string | null { const game = this.options.gameFolder(); return game ? path.join(game, 'Server') : null }
   busy(): boolean { return this.abort !== null }
 
   private set(state: MapState): MapState { this.state = state; this.options.emit(state); return state }
@@ -174,6 +178,7 @@ export class MapService {
   // Disque compare au manifeste : presence, taille et date de chaque fichier (une lecture chacun, en parallele)
   private async compare(manifest: MapManifest, folder: string): Promise<MapState> {
     const record = await this.readRecord()
+    await this.adopt(manifest, record, folder)
     const stats = await statAll(folder, manifest.files.map(file => file.path))
     await this.recheckTouched(manifest, record, folder, stats)
     const plan = await this.plan(manifest, record, folder, stats)
@@ -186,6 +191,73 @@ export class MapService {
     return this.set({ status, ...base, installed: record.version, downloadBytes: plan.bytes, files: plan.files.length })
   }
 
+  // Rien a retelecharger de ce qui est deja sur le disque :
+  // 1. carte posee par un ancien launcher dans <nanos world>/Assets : deplacee (meme disque, instantane), puis ce que
+  //    CE launcher y avait mis est efface (le registre fait foi : aucun autre fichier n'est touche) ;
+  // 2. fichiers deja recus par le jeu lui-meme : gardes si leur contenu est bien celui du manifeste.
+  private async adopt(manifest: MapManifest, record: LocalMapRecord, folder: string): Promise<void> {
+    const old = path.dirname(folder)
+    const at = (root: string, file: string): string => path.join(root, ...file.split('/'))
+    const migrating = record.root !== 'Server'
+    if (migrating) { record.legacy = record.files; record.files = {}; record.root = 'Server' }
+    const legacy = record.legacy ?? {}
+    const names = Object.keys(legacy).filter(file => safeRelativePath(file) === file)
+    const found = await statAll(old, names)
+    let moved = 0
+    if (names.length) {
+      for (const file of manifest.files) {
+        const known = legacy[file.path]
+        const from = found.get(file.path)
+        if (!known || !from || known.sha256 !== file.sha256 || from.size !== file.size) continue
+        if (known.mtime !== undefined && Math.abs(from.mtime - known.mtime) > 2000) continue
+        try {
+          await mkdir(path.dirname(at(folder, file.path)), { recursive: true })
+          await rename(at(old, file.path), at(folder, file.path))
+          record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: from.mtime }
+          found.set(file.path, null)
+          moved++
+        } catch { /* jeu ouvert : fichier tenu ; celui deja en place est verifie plus bas, l'ancien attend le prochain controle */ }
+      }
+    }
+
+    const target = await statAll(folder, manifest.files.filter(file => !record.files[file.path]).map(file => file.path))
+    const present = manifest.files.filter(file => target.get(file.path)?.size === file.size)
+    const totalBytes = present.reduce((sum, file) => sum + file.size, 0)
+    let doneBytes = 0
+    let lastEmit = 0
+    let kept = 0
+    let next = 0
+    // quelques fichiers a la fois : 13 Go relus un par un prenaient plus de deux minutes
+    const read = async (): Promise<void> => { while (next < present.length) {
+      const file = present[next++]!
+      const now = Date.now()
+      if (now - lastEmit >= PROGRESS_EVERY_MS) { lastEmit = now; this.set({ status: 'scanning', version: manifest.version, name: manifest.name, folder, doneBytes, totalBytes }) }
+      try {
+        if ((await hashOf(at(folder, file.path))).digest('hex') === file.sha256) { record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: target.get(file.path)?.mtime }; kept++ }
+      } catch { /* illisible : il sera retelecharge */ }
+      doneBytes += file.size
+    } }
+    await Promise.all(Array.from({ length: ADOPT_CONCURRENCY }, () => read()))
+
+    // L'ancienne copie ne sert plus a rien : effacee, fichier par fichier, seulement ce que le registre dit venir d'ici
+    if (names.length) {
+      const wanted = new Map(manifest.files.map(file => [file.path, file.sha256]))
+      const left: LocalMapRecord['files'] = {}
+      for (const file of names) {
+        if (!found.get(file)) continue
+        // encore bonne et pas encore remplacee : a deplacer au prochain controle, surtout pas a effacer
+        if (wanted.get(file) === legacy[file]!.sha256 && !record.files[file]) { left[file] = legacy[file]!; continue }
+        try { await rm(at(old, file), { force: true }) } catch { left[file] = legacy[file]! }
+      }
+      await removeEmptyFolders(old, names)
+      if (Object.keys(left).length) record.legacy = left
+      else delete record.legacy
+      this.options.log(`Map : rangée dans le dossier du jeu (${moved} fichier(s) déplacé(s), ${kept} déjà reçu(s) par le jeu, ${Object.keys(left).length} en attente).`)
+    } else delete record.legacy
+    if (migrating) await rm(path.join(old, STAGING), { recursive: true, force: true }).catch(() => undefined)
+    if (migrating || names.length || kept) await this.writeRecord(record)
+  }
+
   // Controle rapide (avant chaque JOUER et a chaque demarrage) : taille et date de chaque fichier comparees a ce que
   // le launcher a pose. Un fichier dont seule la date a change est re-hashe : intact -> on garde, abime -> a retelecharger.
   private async recheckTouched(manifest: MapManifest, record: LocalMapRecord, folder: string, stats: Map<string, DiskStat | null>): Promise<void> {
@@ -194,7 +266,7 @@ export class MapService {
       const known = record.files[file.path]
       if (!known || known.sha256 !== file.sha256 || known.size !== file.size || known.mtime === undefined) continue
       const disk = stats.get(file.path)
-      if (!disk || disk.size !== file.size || Math.abs(disk.mtime - known.mtime) <= 2000) continue
+      if (isGameManaged(file.path) || !disk || disk.size !== file.size || Math.abs(disk.mtime - known.mtime) <= 2000) continue
       const intact = (await hashOf(path.join(folder, ...file.path.split('/')))).digest('hex') === file.sha256
       if (intact) record.files[file.path] = { ...known, mtime: disk.mtime }
       else delete record.files[file.path]
@@ -225,8 +297,10 @@ export class MapService {
       for (const file of installed) {
         const target = path.join(folder, ...file.path.split('/'))
         const disk = statOf(target)
-        let ok = !!disk && disk.size === file.size
-        if (ok) {
+        const managed = !!disk && isGameManaged(file.path)
+        let ok = managed || (!!disk && disk.size === file.size)
+        if (managed) doneBytes += file.size
+        else if (ok) {
           const hash = createHash('sha256')
           await new Promise<void>((resolve, reject) => {
             createReadStream(target).on('data', chunk => {
@@ -316,7 +390,7 @@ export class MapService {
     try {
       // Place sur le disque : ce qui reste a telecharger + une marge
       const remaining = plan.bytes - done
-      const free = await (this.options.freeSpace ?? freeSpaceOf)(folder)
+      const free = await (this.options.freeSpace ?? freeSpaceOf)(path.dirname(folder))
       if (free !== null && free < remaining + DISK_MARGIN) throw new DiskFullError(remaining + DISK_MARGIN - free)
 
       progress(true)
@@ -500,6 +574,13 @@ async function statAll(folder: string, files: string[]): Promise<Map<string, Dis
 
 function statOf(file: string): DiskStat | null {
   try { const s = statSync(file); return { size: s.size, mtime: Math.round(s.mtimeMs) } } catch { return null }
+}
+
+// Dossiers laisses vides par les fichiers deplaces, du plus profond au plus haut ; un dossier qui contient autre chose reste
+async function removeEmptyFolders(root: string, files: string[]): Promise<void> {
+  const folders = new Set<string>()
+  for (const file of files) for (let dir = path.posix.dirname(file); dir !== '.' && dir !== '/' && !dir.includes('..'); dir = path.posix.dirname(dir)) folders.add(dir)
+  for (const dir of [...folders].sort((a, b) => b.split('/').length - a.split('/').length)) await rmdir(path.join(root, ...dir.split('/'))).catch(() => undefined)
 }
 
 async function freeSpaceOf(folder: string): Promise<number | null> {

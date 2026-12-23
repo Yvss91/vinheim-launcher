@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -110,7 +110,7 @@ describe('MapService (vrai telechargement sur un serveur local)', () => {
     const map = service(states)
     expect((await map.check()).status).toBe('missing')
     expect((await map.download()).status).toBe('ready')
-    expect(await readFile(path.join(dir, 'game', 'Assets', 'vinheim', 'a.pak'), 'utf8')).toBe('contenu A')
+    expect(await readFile(path.join(dir, 'game', 'Server', 'Assets', 'vinheim', 'a.pak'), 'utf8')).toBe('contenu A')
     expect(states.some(s => s.status === 'downloading')).toBe(true)
 
     files['/b.pak'] = 'contenu B v2'
@@ -121,7 +121,7 @@ describe('MapService (vrai telechargement sur un serveur local)', () => {
     expect(check.status).toBe('outdated')
     expect(check.status === 'outdated' && check.files).toBe(1)
     expect((await map.download()).status).toBe('ready')
-    expect(await readFile(path.join(dir, 'game', 'Assets', 'vinheim', 'b.pak'), 'utf8')).toBe('contenu B v2')
+    expect(await readFile(path.join(dir, 'game', 'Server', 'Assets', 'vinheim', 'b.pak'), 'utf8')).toBe('contenu B v2')
   })
 
   it('refuse un fichier corrompu et ne le garde pas', async () => {
@@ -129,8 +129,77 @@ describe('MapService (vrai telechargement sur un serveur local)', () => {
     const map = service([])
     await map.check()
     expect((await map.download()).status).toBe('error')
-    await expect(readFile(path.join(dir, 'game', 'Assets', 'vinheim', 'bad.pak'))).rejects.toThrow()
-    await expect(readFile(path.join(dir, 'game', 'Assets', 'vinheim', 'bad.pak.part'))).rejects.toThrow()
+    await expect(readFile(path.join(dir, 'game', 'Server', 'Assets', 'vinheim', 'bad.pak'))).rejects.toThrow()
+    await expect(readFile(path.join(dir, 'game', 'Server', 'Assets', 'vinheim', 'bad.pak.part'))).rejects.toThrow()
+  })
+
+  // [MAP-DOSSIER] nanos world ne lit que <jeu>/Server/Assets ; jusqu'a la 0.4.20 le launcher ecrivait dans <jeu>/Assets
+  describe('carte posee par un ancien launcher', () => {
+    let hits = 0
+    const old = (name: string): string => path.join(dir, 'game', 'Assets', 'vinheim', name)
+    const now = (name: string): string => path.join(dir, 'game', 'Server', 'Assets', 'vinheim', name)
+    const text = (file: string): Promise<string | null> => readFile(file, 'utf8').catch(() => null)
+    const entry = (name: string, body: string): { path: string; size: number; sha256: string; url: string } => { files[`/${name}`] = body; return { path: `Assets/vinheim/${name}`, size: body.length, sha256: sha(body), url: `https://cdn.test/${name}` } }
+    const put = async (file: string, body: string): Promise<void> => { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, body) }
+    const reset = async (record: Record<string, string>): Promise<void> => {
+      hits = 0
+      await rm(path.join(dir, 'game'), { recursive: true, force: true }); await mkdir(path.join(dir, 'game'))
+      const saved: Record<string, { size: number; sha256: string }> = {}
+      for (const [name, body] of Object.entries(record)) { await put(old(name), body); saved[`Assets/vinheim/${name}`] = { size: body.length, sha256: sha(body) } }
+      await writeFile(path.join(dir, 'map-state.json'), JSON.stringify({ version: '1', files: saved }))
+    }
+    const make = (): MapService => new MapService({ manifestUrl: `${base}/manifest.json`, gameFolder: () => path.join(dir, 'game'), stateFile: path.join(dir, 'map-state.json'), emit: () => undefined, log: () => undefined, fileUrl: url => { hits++; return url.replace('https://cdn.test', base) } })
+
+    it('la range au bon endroit sans rien retelecharger, remplace la vieille copie du jeu, vide l ancien dossier', async () => {
+      await reset({ 'm1.pak': 'un', 'm2.pak': 'deux', 'vieux.pak': 'retire de la carte' })
+      await put(now('m2.pak'), 'viel')
+      await put(old('a-moi.txt'), 'fichier du joueur')
+      manifest = { version: '1', name: 'V', files: [entry('m1.pak', 'un'), entry('m2.pak', 'deux')] }
+      expect((await make().check()).status).toBe('ready')
+      expect(hits).toBe(0)
+      expect([await text(now('m1.pak')), await text(now('m2.pak'))]).toEqual(['un', 'deux'])
+      expect([await text(old('m1.pak')), await text(old('m2.pak')), await text(old('vieux.pak'))]).toEqual([null, null, null])
+      // jamais un fichier que le launcher n'a pas pose
+      expect(await text(old('a-moi.txt'))).toBe('fichier du joueur')
+      expect((await make().check()).status).toBe('ready')
+    })
+
+    it('reprend ce que le jeu a deja recu tout seul, ne telecharge que le reste', async () => {
+      await reset({})
+      await rm(path.join(dir, 'map-state.json'))
+      await put(now('m1.pak'), 'un'); await put(now('m2.pak'), 'abim')
+      manifest = { version: '1', name: 'V', files: [entry('m1.pak', 'un'), entry('m2.pak', 'deux')] }
+      const map = make()
+      const state = await map.check()
+      expect(state.status === 'missing' && state.files).toBe(1)
+      expect((await map.download()).status).toBe('ready')
+      expect(hits).toBe(1)
+      expect(await text(now('m2.pak'))).toBe('deux')
+    })
+
+    it('ancien fichier abime : pas deplace, retelecharge, puis l ancien est efface', async () => {
+      await reset({ 'm1.pak': 'un' })
+      await writeFile(old('m1.pak'), 'casse')
+      manifest = { version: '1', name: 'V', files: [entry('m1.pak', 'un')] }
+      const map = make()
+      expect((await map.check()).status).toBe('outdated')
+      expect((await map.download()).status).toBe('ready')
+      expect(await text(now('m1.pak'))).toBe('un')
+      await map.check()
+      expect(await text(old('m1.pak'))).toBeNull()
+    })
+
+    it('Assets.toml reecrit par le jeu : pas de mise a jour annoncee ; efface : il revient', async () => {
+      await reset({ 'Assets.toml': 'du launcher' })
+      manifest = { version: '1', name: 'V', files: [entry('Assets.toml', 'du launcher')] }
+      expect((await make().check()).status).toBe('ready')
+      await writeFile(now('Assets.toml'), 'celui du serveur, plus court ou plus long')
+      const map = make()
+      expect((await map.check()).status).toBe('ready')
+      expect((await map.verify()).status).toBe('ready')
+      await rm(now('Assets.toml'))
+      expect((await make().check()).status).toBe('outdated')
+    })
   })
 
   it('sans manifeste configure : disabled', async () => {
