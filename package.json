@@ -1,6 +1,6 @@
 {
   "name": "vinheim-launcher",
-  "version": "0.4.21",
+  "version": "0.4.22",
   "description": "Launcher officiel du serveur Vinheim RP (nanos world)",
   "main": "out/main/index.js",
   "license": "UNLICENSED",
@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "package": "npm run build && electron-builder --win --x64"
+    "package": "npm run build && electron-builder --win --x64 --publish never && node scripts/verifier-paquet.cjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
