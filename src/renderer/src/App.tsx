@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GameDetection, MapState, NanosState, NewsItem, ProfileState, ServerStatus, UpdateState } from '../../shared/contracts'
 import { computeView, launcherUpdateView, mapLine } from '../../shared/status'
-import logo from './assets/vinheim-logo-rouge.png'
-import heroBg from './assets/hero-vinheim-v4.jpg'
-import fallbackCardBg from './assets/kit/fond-menu.webp'
+import logo from './assets/vinheim-logo-officiel.png'
+import heroBg from './assets/hero-bastion-hiver.jpg'
+import heroVideo from './assets/hero-bastion-loop.webm'
+import fallbackNewsBg from './assets/news-chariots.jpg'
 
-// Launcher Vinheim (design v4 — 1120 x 640 transparent avec silhouette decoupee SVG).
-// Sidebar a gauche (profil, navigation site/Discord, version, Boost FPS) ; scene anime Vinland Saga plein cadre a
-// droite avec logo, statut serveur, bouton JOUER, Patch-Notes, 4 cartes Actualites et barre d'etat/progression en bas.
+// Launcher Vinheim v9 (1120 x 640 Electron transparent) :
+// - Haut sculpte (crete a epaules + double losange + coins graves + decroche haut-droite) et contour rouge vin en
+//   degrade vertical vers 0 % d'opacite au milieu.
+// - Fond video HTML5 natif HD (WebM leger, muet, boucle, non-interactif, zero bouton YouTube) + image de secours.
 declare const __APP_VERSION__: string
 const api = window.vinheim
 
+// URL distante optionnelle (.webm/.mp4) ; vide = video HD locale embarquee
+const HERO_VIDEO_URL = ((import.meta.env.VITE_HERO_VIDEO_URL as string | undefined) || '').trim() || heroVideo
+
 const DEFAULT_PATCH_NOTES = [
-  { title: 'Combat & armes', text: 'Ajustement 1M, bouclier & lance' },
-  { title: 'Carte VinlandHiver', text: 'Optimisations et ambiance hiver' }
+  'Combat & armes : 1M, bouclier & lance',
+  'Grands chariots et stands de métier',
+  'Optimisations & ambiance VinlandHiver'
 ]
 
 export default function App(): React.JSX.Element {
@@ -28,6 +34,7 @@ export default function App(): React.JSX.Element {
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [profile, setProfile] = useState<ProfileState>({ status: 'none' })
   const [news, setNews] = useState<NewsItem[]>([])
+  const [newsIndex, setNewsIndex] = useState(0)
   const [nanos, setNanos] = useState<NanosState | null>(null)
 
   const refreshGame = useCallback(async () => setGame(await api.game.detect()), [])
@@ -103,7 +110,11 @@ export default function App(): React.JSX.Element {
         ? 'FORCER LA MAJ'
         : view.phase === 'problem'
           ? (view.action === 'install' ? 'INSTALLER' : view.action === 'steam' || view.action === 'branch' ? 'OUVRIR STEAM' : 'RÉESSAYER')
-          : 'JOUER'
+          : view.phase === 'update'
+            ? 'MISE À JOUR…'
+            : view.phase === 'checking'
+              ? 'VÉRIFICATION…'
+              : 'JOUER'
   const mainDisabled = upd ? busy || upd.phase !== 'ready' : busy || (view.phase === 'update' && !forceNanos) || view.phase === 'checking'
   const open = (url: string | undefined): void => { if (url) void api.links.open(url) }
   const canVerify = !upd && (map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt'))
@@ -129,322 +140,356 @@ export default function App(): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Barre d'etat et progression en bas
+  // Etat central de la barre de lancement & telechargement
   const mapVer = mapLine(map)
-  let footerText = `Prêt à rejoindre Vinheim${mapVer ? ` · ${mapVer}` : ''} · nanos world Playtest`
-  let footerPercent = 100
-  let footerPercentLabel = '100 %'
+  let statusLead = 'Prêt à rejoindre Vinheim'
+  let statusDetail = `${mapVer ? `${mapVer} · ` : ''}nanos world Playtest`
+  let progressPercent = 100
+  let progressLabel = '100 %'
+  let isProblem = false
 
   if (upd?.phase === 'downloading') {
-    footerText = `${upd.line} · redémarrage automatique après`
-    footerPercent = upd.percent
-    footerPercentLabel = `${upd.percent} %`
+    statusLead = upd.line
+    statusDetail = 'Redémarrage automatique après'
+    progressPercent = upd.percent
+    progressLabel = `${upd.percent} %`
   } else if (upd?.phase === 'ready') {
-    footerText = `${upd.line} · ${upd.sub}`
-    footerPercent = 100
-    footerPercentLabel = '100 %'
+    statusLead = upd.line
+    statusDetail = upd.sub
+    progressPercent = 100
+    progressLabel = '100 %'
   } else if (view.phase === 'update') {
-    footerText = view.detail ? `${view.line} · ${view.detail}` : view.line
-    footerPercent = view.percent ?? 0
-    footerPercentLabel = view.percent !== null ? `${view.percent} %` : '…'
+    statusLead = view.line
+    statusDetail = view.detail
+    progressPercent = view.percent ?? 0
+    progressLabel = view.percent !== null ? `${view.percent} %` : '…'
   } else if (view.phase === 'checking') {
-    footerText = view.line
-    footerPercent = 15
-    footerPercentLabel = '…'
+    statusLead = view.line
+    statusDetail = 'nanos world Playtest'
+    progressPercent = 18
+    progressLabel = '…'
   } else if (view.phase === 'problem') {
-    footerText = `${view.title} · ${view.solution}`
-    footerPercent = 0
-    footerPercentLabel = '!'
+    statusLead = view.title
+    statusDetail = view.solution
+    progressPercent = 0
+    progressLabel = '!'
+    isProblem = true
+  } else if (notice) {
+    statusLead = notice
   }
 
   const serverOnline = Boolean(server?.online)
-  const serverBadgeText = !server
-    ? 'CONNEXION…'
-    : server.online
-      ? `EN LIGNE · ${server.players} / ${server.maxPlayers || 64}`
-      : 'HORS LIGNE'
-
-  const alertText = !upd && view.phase === 'problem'
-    ? `${view.title} — ${view.solution}`
-    : notice
-
   const isDownloadingPauseable = !upd && view.phase === 'update' && view.canPause
+  const isPlayReady = !upd && view.phase === 'ready'
+
+  const items = news.length > 0 ? news.slice(0, 4) : FALLBACK_NEWS
+  const activeNewsIndex = newsIndex % items.length
+  const activeNews: NewsItem = items[activeNewsIndex] ?? FALLBACK_NEWS[0]!
 
   return (
-    <div className="v4-root">
-      {/* Silhouette decoupee + contenu complet */}
-      <div className="v4-shell">
-        <div className="v4-bg" style={{ backgroundImage: `url(${heroBg})` }} aria-hidden="true" />
-        <div className="v4-scrim" aria-hidden="true" />
-
-        {/* Zone de deplacement de la fenetre */}
-        <div className="v4-drag" aria-hidden="true" />
-
-        {/* Controles fenetre en haut a droite */}
-        <div className="v4-wc">
-          <button type="button" aria-label="Réduire" onClick={() => void api.window.minimize()}>
-            <svg viewBox="0 0 16 16"><path d="M3 8.5h10" /></svg>
-          </button>
-          <button type="button" className="close" aria-label="Fermer" onClick={() => void api.window.close()}>
-            <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
-          </button>
-        </div>
+    <div className="v9-root">
+      <div className="v9-shell">
+        {/* Zone de deplacement Electron (exclut les controles haut-droite et la sidebar interactive) */}
+        <div className="v9-drag" aria-hidden="true" />
 
         {/* Sidebar gauche */}
-        <aside className="v4-sidebar">
-          <div className="v4-profile">
-            {profile.status === 'linked' ? (
-              <>
-                <div className="v4-av-wrap">
-                  {profile.profile.avatar
-                    ? <img className="v4-av" src={profile.profile.avatar} alt="" draggable={false} />
-                    : <span className="v4-av">{(profile.profile.character?.name || profile.profile.name).slice(0, 1).toUpperCase()}</span>}
-                  <span className="v4-av-dot" />
-                </div>
-                <div className="v4-pf-info">
-                  <div className="v4-pf-row">
-                    <b>{profile.profile.name}</b>
-                    {profile.profile.whitelisted && <span className="v4-wl">WHITELISTÉ</span>}
-                  </div>
-                  <div className="v4-pf-sub">
-                    <i />
-                    <span>{profile.profile.character ? `${profile.profile.character.name} · Niv. ${profile.profile.character.level}` : 'En ligne'}</span>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="v4-pf-unlinked">
-                <div className="v4-pf-unlinked-row">
-                  <span className="v4-av ghost">V</span>
-                  <div className="v4-pf-info">
-                    <b>Compte Discord</b>
-                    <span className="v4-pf-hint">Non lié</span>
-                  </div>
-                </div>
-                <button type="button" className="v4-link-btn" onClick={linkAccount} disabled={profile.status === 'linking'}>
-                  {profile.status === 'linking' ? 'Valide dans le navigateur…' : 'Connecter Discord'}
-                </button>
-              </div>
-            )}
+        <aside className="v9-side">
+          <div className="v9-brand">
+            <img src={logo} alt="Vinheim" draggable={false} />
+            <span>VINLAND SAGA RP</span>
           </div>
 
-          <nav className="v4-nav" aria-label="Navigation principale">
-            <button type="button" className="v4-nav-item active">
-              <span className="v4-nav-ico">
-                <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z" /></svg>
-              </span>
+          <nav className="v9-nav" aria-label="Navigation principale">
+            <button type="button" className="active">
+              <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z" /></svg>
               <span>Accueil</span>
             </button>
-            <button type="button" className="v4-nav-item" onClick={() => open(links ? `${links.site}/actualites` : undefined)} disabled={!links}>
-              <span className="v4-nav-ico">
-                <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h8M8 17h5" /></svg>
-              </span>
+            <button type="button" onClick={() => open(links ? `${links.site}/actualites` : undefined)} disabled={!links}>
+              <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h8M8 17h5" /></svg>
               <span>Actualités</span>
             </button>
-            <button type="button" className="v4-nav-item" onClick={() => open(links?.discord)} disabled={!links}>
-              <span className="v4-nav-ico">
-                <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h6M9 15h6" /></svg>
-              </span>
+            <button type="button" onClick={() => open(links?.discord)} disabled={!links}>
+              <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h6M9 15h6" /></svg>
               <span>Patch Notes</span>
             </button>
-            <button type="button" className="v4-nav-item" onClick={() => open(links?.discord)} disabled={!links}>
-              <span className="v4-nav-ico">
-                <svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2zM9 8h6M9 12h6" /></svg>
-              </span>
+            <button type="button" onClick={() => open(links?.discord)} disabled={!links}>
+              <svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2zM9 8h6M9 12h6" /></svg>
               <span>Règlement</span>
             </button>
-            <button type="button" className="v4-nav-item" onClick={() => open(links ? `${links.site}/lore` : undefined)} disabled={!links}>
-              <span className="v4-nav-ico">
-                <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5zM8 7h8M8 11h6" /></svg>
-              </span>
+            <button type="button" onClick={() => open(links ? `${links.site}/lore` : undefined)} disabled={!links}>
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><polygon points="16,8 14,14 8,16 10,10" /></svg>
               <span>Lore</span>
             </button>
-            <button type="button" className="v4-nav-item" onClick={() => open(links ? `${links.site}/compte` : undefined)} disabled={!links}>
-              <span className="v4-nav-ico">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1.4-3.8 4.4-5.5 7.5-5.5s6.1 1.7 7.5 5.5" /></svg>
-              </span>
+            <button type="button" onClick={() => open(links ? `${links.site}/compte` : undefined)} disabled={!links}>
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1.4-3.8 4.4-5.5 7.5-5.5s6.1 1.7 7.5 5.5" /></svg>
               <span>Mon espace</span>
             </button>
-            <button type="button" className="v4-nav-item" onClick={() => open(links?.help)} disabled={!links}>
-              <span className="v4-nav-ico">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2.9-1.2 1.8M12 17.2h.01" /></svg>
-              </span>
+            <button type="button" onClick={() => open(links?.help)} disabled={!links}>
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2.9-1.2 1.8M12 17.2h.01" /></svg>
               <span>Aide</span>
             </button>
           </nav>
 
-          <div className="v4-sb-foot">
-            <span className="v4-ver">v{__APP_VERSION__}</span>
+          <div className="v9-side-orn" aria-hidden="true" />
+
+          <div className="v9-side-ft">
+            {profile.status === 'linked' ? (
+              <div className="v9-pf">
+                <div className="v9-av-wrap">
+                  {profile.profile.avatar
+                    ? <img className="v9-av" src={profile.profile.avatar} alt="" draggable={false} />
+                    : <span className="v9-av v9-av-txt">{(profile.profile.character?.name || profile.profile.name).slice(0, 1).toUpperCase()}</span>}
+                  <i className="v9-av-dot" />
+                </div>
+                <div className="v9-pf-t">
+                  <b>{profile.profile.name}</b>
+                  <span>
+                    {profile.profile.whitelisted ? 'Whitelisté' : 'Non whitelisté'}
+                    {profile.profile.character ? ` · Niv. ${profile.profile.character.level}` : ''}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="v9-link-btn"
+                onClick={linkAccount}
+                disabled={profile.status === 'linking'}
+              >
+                {profile.status === 'linking' ? 'Valide dans le navigateur…' : 'Connecter Discord'}
+              </button>
+            )}
+
             <button
               type="button"
-              className={boost ? 'v4-boost on' : 'v4-boost'}
+              className={boost ? 'v9-boost-box on' : 'v9-boost-box'}
               role="switch"
               aria-checked={Boolean(boost)}
               disabled={!canBoost || busy}
               onClick={toggleBoost}
             >
               <span>Boost FPS</span>
-              <i className="v4-switch" />
+              <i className="v9-sw" />
             </button>
+
+            <div className="v9-ver">v{__APP_VERSION__}</div>
           </div>
         </aside>
 
-        {/* Zone centrale droite */}
-        <main className="v4-main">
-          <div className="v4-hero-row">
-            <section className="v4-hero-left" aria-live="polite">
-              <img className="v4-logo" src={logo} alt="Vinheim" draggable={false} />
-              <div className="v4-subtitle">VINLAND SAGA RP</div>
-
-              <div className={serverOnline ? 'v4-srv on' : 'v4-srv'}>
-                <i />
-                <span>{serverBadgeText}</span>
-              </div>
-
-              <div className="v4-actions">
-                <button
-                  type="button"
-                  className={mainLabel.length > 8 ? 'v4-play long' : 'v4-play'}
-                  disabled={mainDisabled}
-                  onClick={() => void onMain()}
-                >
-                  <svg className="v4-play-svg" viewBox="0 0 220 52" preserveAspectRatio="none" aria-hidden="true">
-                    <defs>
-                      <linearGradient id="bladeMetal" x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stopColor="#9aa2ae" />
-                        <stop offset="45%" stopColor="#464b55" />
-                        <stop offset="80%" stopColor="#b8c0cc" />
-                        <stop offset="100%" stopColor="#585e68" />
-                      </linearGradient>
-                      <linearGradient id="bladeFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#1b1e25" />
-                        <stop offset="100%" stopColor="#0b0c10" />
-                      </linearGradient>
-                    </defs>
-                    {/* Forme lame asymmetrique Style 1 */}
-                    <polygon points="28,2 216,2 192,42 180,50 4,50 18,16" fill="url(#bladeFill)" stroke="url(#bladeMetal)" strokeWidth="2.2" />
-                    {/* Coups de pinceau rouge sang (bas-gauche & tranchant droit) */}
-                    <path d="M 10 47 L 176 47 L 191 39 L 208 8 L 201 8 L 185 35 L 154 44 L 18 44 Z" fill="#9e1c1c" opacity="0.92" />
-                    <path d="M 164 42 L 194 34 L 206 12 L 192 27 Z" fill="#c72828" opacity="0.65" />
-                    {/* Reflet acier haut-gauche et tranchant */}
-                    <polyline points="29,5 210,5 190,39" fill="none" stroke="rgba(225,232,242,0.34)" strokeWidth="1.1" />
-                  </svg>
-                  <span className="v4-play-lbl">{mainLabel}</span>
-                </button>
-                {isDownloadingPauseable ? (
-                  <button
-                    type="button"
-                    className="v4-sec"
-                    onClick={() => void (view.paused ? api.map.download() : api.map.pause())}
-                  >
-                    <svg className="v4-sec-svg" viewBox="0 0 188 46" preserveAspectRatio="none" aria-hidden="true">
-                      <polygon points="22,2 185,2 166,44 3,44" fill="rgba(16,18,24,0.88)" stroke="#68707d" strokeWidth="1.6" />
-                      <polygon points="24,5 180,5 164,41 8,41" fill="none" stroke="rgba(176,36,36,0.52)" strokeWidth="1" />
-                    </svg>
-                    <span className="v4-sec-lbl">{view.paused ? 'Reprendre' : 'Pause'}</span>
-                  </button>
-                ) : (
-                  <button type="button" className="v4-sec" disabled={!canVerify} onClick={verify}>
-                    <svg className="v4-sec-svg" viewBox="0 0 188 46" preserveAspectRatio="none" aria-hidden="true">
-                      <polygon points="22,2 185,2 166,44 3,44" fill="rgba(16,18,24,0.88)" stroke="#68707d" strokeWidth="1.6" />
-                      <polygon points="24,5 180,5 164,41 8,41" fill="none" stroke="rgba(176,36,36,0.52)" strokeWidth="1" />
-                    </svg>
-                    <span className="v4-sec-lbl">Vérifier les fichiers</span>
-                  </button>
-                )}
-              </div>
-
-              {alertText && (
-                <div className={view.phase === 'problem' ? 'v4-alert err' : 'v4-alert'}>
-                  {alertText}
-                </div>
+        {/* Zone principale droite */}
+        <main className="v9-main">
+          {/* Barre haute dans le decroche droit */}
+          <header className="v9-top">
+            <div className={serverOnline ? 'v9-srv on' : 'v9-srv'}>
+              <i />
+              {!server ? (
+                <span className="dim">CONNEXION…</span>
+              ) : server.online ? (
+                <>
+                  <span className="ok">EN LIGNE</span>
+                  <span>· {server.players} / {server.maxPlayers || 64} ·</span>
+                  <span className="dim">VinlandHiver</span>
+                </>
+              ) : (
+                <span className="off">HORS LIGNE</span>
               )}
-            </section>
-
-            {/* Panneau Patch-Notes flottant a droite */}
-            <aside className="v4-patch" onClick={() => open(links?.discord)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') open(links?.discord) }}>
-              <div className="v4-patch-head">
-                <h3>PATCH-NOTES</h3>
-                <span>v{__APP_VERSION__}</span>
-              </div>
-              <div className="v4-patch-body">
-                {DEFAULT_PATCH_NOTES.map(item => (
-                  <div key={item.title} className="v4-patch-item">
-                    <b>{item.title}</b>
-                    <span>{item.text}</span>
-                  </div>
-                ))}
-              </div>
-            </aside>
-          </div>
-
-          {/* Bandeau Actualites (4 cartes) */}
-          <section className="v4-news">
-            <div className="v4-news-head">
-              <h2>ACTUALITÉS</h2>
-              <button type="button" className="v4-more" onClick={() => open(links ? `${links.site}/actualites` : undefined)} disabled={!links}>
-                Voir tout ›
+            </div>
+            <span className="v9-sep" aria-hidden="true" />
+            <div className="v9-wc">
+              <button type="button" aria-label="Réduire" onClick={() => void api.window.minimize()}>
+                <svg viewBox="0 0 16 16"><path d="M3 8.5h10" /></svg>
+              </button>
+              <button type="button" className="close" aria-label="Fermer" onClick={() => void api.window.close()}>
+                <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
               </button>
             </div>
-            <div className="v4-news-grid">
-              {(news.length > 0 ? news : FALLBACK_NEWS).slice(0, 4).map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="v4-card"
-                  onClick={() => open(item.url || (links ? `${links.site}/actualites` : undefined))}
-                >
-                  <div
-                    className="v4-card-bg"
-                    style={{ backgroundImage: `url(${item.imageUrl || (idx % 2 === 0 ? heroBg : fallbackCardBg)})` }}
-                  />
-                  <div className="v4-card-grad" />
-                  <div className="v4-card-content">
-                    <span className={`v4-tag ${tagTone(item.tag, idx)}`}>{item.tag || 'Actualité'}</span>
-                    <b>{item.title}</b>
-                  </div>
-                </button>
-              ))}
-            </div>
+          </header>
+
+          {/* Grande scene : video HD HTML5 native muette en boucle (non-interactive) + image de secours */}
+          <section className="v9-stage" aria-hidden="true">
+            <div className="v9-stage-bg" style={{ backgroundImage: `url(${heroBg})` }} />
+            <video
+              className="v9-stage-video"
+              src={HERO_VIDEO_URL}
+              poster={heroBg}
+              autoPlay
+              muted
+              loop
+              playsInline
+              disablePictureInPicture
+              tabIndex={-1}
+            />
+            <div className="v9-stage-vign" />
           </section>
 
-          {/* Barre de statut & progression en bas */}
-          <footer className="v4-footer">
-            <span className="v4-ft-text">{footerText}</span>
-            <div className="v4-ft-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={footerPercent}>
-              <i style={{ width: `${Math.max(0, Math.min(100, footerPercent))}%` }} />
+          {/* Barre centrale de lancement & progression */}
+          <section className="v9-action" aria-live="polite">
+            <button
+              type="button"
+              className={isPlayReady ? 'v9-play' : isProblem ? 'v9-play is-err' : 'v9-play is-dl'}
+              disabled={mainDisabled}
+              onClick={() => void onMain()}
+            >
+              {isPlayReady && <svg viewBox="0 0 16 16"><polygon points="3,1.5 14,8 3,14.5" /></svg>}
+              <span>{mainLabel}</span>
+            </button>
+
+            <div className="v9-prog">
+              <div className="v9-prog-top">
+                <span className={isProblem ? 'is-err' : undefined}>
+                  <strong>{statusLead}</strong>
+                  {statusDetail ? ` · ${statusDetail}` : ''}
+                </span>
+                <span className={isProblem ? 'v9-prog-pct is-err' : 'v9-prog-pct'}>{progressLabel}</span>
+              </div>
+              <div className="v9-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}>
+                <i className={isProblem ? 'is-err' : undefined} style={{ width: `${Math.max(0, Math.min(100, progressPercent))}%` }} />
+              </div>
             </div>
-            <span className="v4-ft-pct">{footerPercentLabel}</span>
-          </footer>
+
+            {isDownloadingPauseable ? (
+              <button
+                type="button"
+                className="v9-util pause"
+                onClick={() => void (view.paused ? api.map.download() : api.map.pause())}
+              >
+                {view.paused ? (
+                  <svg viewBox="0 0 16 16"><polygon points="4,2 13,8 4,14" fill="currentColor" stroke="none" /></svg>
+                ) : (
+                  <svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></svg>
+                )}
+                <span>{view.paused ? 'Reprendre' : 'Pause'}</span>
+              </button>
+            ) : (
+              <button type="button" className="v9-util" disabled={!canVerify} onClick={verify}>
+                <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5" /></svg>
+                <span>Vérifier</span>
+              </button>
+            )}
+          </section>
+
+          {/* Rangee basse : Carrousel A la une + Dernier patch */}
+          <section className="v9-bottom">
+            <div className="v9-news-card">
+              <div
+                className="v9-news-thumb"
+                style={{ backgroundImage: `url(${activeNews.imageUrl || fallbackNewsBg})` }}
+                onClick={() => open(activeNews.url || (links ? `${links.site}/actualites` : undefined))}
+              />
+              <div className="v9-news-body">
+                <div className="v9-news-top">
+                  <span className="v9-tag">{activeNews.tag || 'À la une'}</span>
+                  <h2>{activeNews.title}</h2>
+                  {activeNews.excerpt && <p>{activeNews.excerpt}</p>}
+                </div>
+                <div className="v9-news-ft">
+                  <button
+                    type="button"
+                    className="v9-more"
+                    onClick={() => open(activeNews.url || (links ? `${links.site}/actualites` : undefined))}
+                    disabled={!links && !activeNews.url}
+                  >
+                    En savoir plus →
+                  </button>
+                  <div className="v9-dots" role="tablist" aria-label="Actualités">
+                    {items.map((it, idx) => (
+                      <button
+                        key={it.id}
+                        type="button"
+                        aria-label={it.title}
+                        aria-selected={idx === activeNewsIndex}
+                        className={idx === activeNewsIndex ? 'on' : undefined}
+                        onClick={() => setNewsIndex(idx)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="v9-patch"
+              onClick={() => open(links?.discord)}
+              disabled={!links}
+            >
+              <h3>Dernier patch <span>· v{__APP_VERSION__}</span></h3>
+              <ul>
+                {DEFAULT_PATCH_NOTES.map(line => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </button>
+          </section>
         </main>
       </div>
 
-      {/* Bordure vectorielle sculptee 1:1 (acier fin + ligne rouge superieure) */}
-      <svg className="v4-frame" viewBox="0 0 1120 640" fill="none" aria-hidden="true">
-        {/* Accent rouge superieur au-dessus du decroche gauche */}
-        <path d="M 32 14 L 664 14 L 656 18 L 28 18 Z" fill="#b82525" />
-        {/* Contour principal acier fin */}
+      {/* Cadre sculpte fidele au pixel : crete a epaules, double losange, filet interne 4px, coins graves, ligne droite,
+          et degrade rouge vin vertical 100% -> 0% opacite au milieu */}
+      <svg className="v9-frame" viewBox="0 0 1120 640" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="v9RedFade" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#c42b36" stopOpacity="1" />
+            <stop offset="20%" stopColor="#a8212b" stopOpacity="0.76" />
+            <stop offset="46%" stopColor="#981d25" stopOpacity="0" />
+            <stop offset="100%" stopColor="#981d25" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="v9InnerFade" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="rgba(242, 236, 227, 0.22)" />
+            <stop offset="42%" stopColor="rgba(242, 236, 227, 0.06)" />
+            <stop offset="100%" stopColor="rgba(242, 236, 227, 0.08)" />
+          </linearGradient>
+        </defs>
+
+        {/* Filet interne discret de 4px suivant tout le contour */}
         <path
-          d="M 20 26 L 678 26 L 702 4 L 1106 4 Q 1114 4 1114 12 L 1114 624 Q 1114 632 1106 632 L 234 632 L 212 610 L 20 610 Q 12 610 12 602 L 12 34 Q 12 26 20 26 Z"
-          stroke="rgba(164, 174, 188, 0.34)"
-          strokeWidth="1.4"
+          d="M 25 34 L 68 34 L 78 27 L 91 27 L 106 13 L 121 27 L 134 27 L 144 34 L 718 34 Q 731 34 741 24 L 758 14 Q 767 14 780 14 L 1093 14 Q 1106 14 1106 27 L 1106 616 Q 1106 628 1094 628 L 26 628 Q 14 628 14 616 L 14 45 Q 14 34 25 34 Z"
+          stroke="url(#v9InnerFade)"
+          strokeWidth="1"
         />
+
+        {/* Contour principal rouge vin en degrade vertical vers 0% au milieu */}
+        <path
+          d="M 24 30 L 66 30 L 76 23 L 90 23 L 106 8 L 122 23 L 136 23 L 146 30 L 716 30 Q 730 30 740 20 L 756 10 Q 766 10 780 10 L 1094 10 Q 1110 10 1110 26 L 1110 618 Q 1110 632 1096 632 L 24 632 Q 10 632 10 618 L 10 44 Q 10 30 24 30 Z"
+          stroke="url(#v9RedFade)"
+          strokeWidth="2.2"
+        />
+
+        {/* Double losange concentrique grave dans la crete */}
+        <polygon points="106,15 117,27 106,39 95,27" stroke="rgba(242,236,227,0.26)" strokeWidth="1" fill="#131118" />
+        <polygon points="106,20 112,27 106,34 100,27" stroke="#c82e39" strokeWidth="1.4" fill="rgba(168,33,43,0.28)" />
+
+        {/* Deux petits coins graves nordiques encadrant le haut de la sidebar */}
+        <path d="M 19 52 L 19 39 L 32 39 M 23 47 L 23 43 L 27 43" stroke="rgba(242,236,227,0.2)" strokeWidth="1" />
+        <path d="M 207 52 L 207 39 L 194 39 M 203 47 L 203 43 L 199 43" stroke="rgba(242,236,227,0.2)" strokeWidth="1" />
       </svg>
     </div>
   )
 }
 
 const FALLBACK_NEWS: NewsItem[] = [
-  { id: 'f1', title: 'Actualités sur vinheim.fr', publishedAt: '', url: '', tag: 'Mise à jour' },
-  { id: 'f2', title: 'Événements & clans du Nord', publishedAt: '', url: '', tag: 'Événement' },
-  { id: 'f3', title: 'Rejoindre le Discord', publishedAt: '', url: '', tag: 'Communauté' },
-  { id: 'f4', title: 'Notes de mise à jour', publishedAt: '', url: '', tag: 'Combat' }
+  {
+    id: 'f1',
+    title: 'Refonte du combat & grands chariots',
+    excerpt: 'Nouvelles mécaniques de mêlée et transport lourd à travers le Vinland.',
+    publishedAt: '',
+    url: '',
+    tag: 'À la une'
+  },
+  {
+    id: 'f2',
+    title: 'Événements & clans du Nord',
+    excerpt: 'Retrouvez le calendrier des tournois, raids et conseils sur le site.',
+    publishedAt: '',
+    url: '',
+    tag: 'Événement'
+  },
+  {
+    id: 'f3',
+    title: 'Rejoindre le Discord officiel',
+    excerpt: 'Candidatures whitelist, annonces de mise à jour et entraide.',
+    publishedAt: '',
+    url: '',
+    tag: 'Communauté'
+  }
 ]
-
-function tagTone(tag: string | undefined, idx: number): string {
-  const t = (tag || '').toLowerCase()
-  if (t.includes('maj') || t.includes('mise') || t.includes('patch') || t.includes('combat')) return 'red'
-  if (t.includes('évèn') || t.includes('even') || t.includes('tournoi') || t.includes('siège')) return 'ochre'
-  if (t.includes('recrut') || t.includes('staff') || t.includes('commu')) return 'slate'
-  return ['red', 'ochre', 'slate', 'red'][idx % 4] ?? 'red'
-}
