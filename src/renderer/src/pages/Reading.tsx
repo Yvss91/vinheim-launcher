@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { NewsItem, SiteContent } from '../../../shared/contracts'
-import { frenchDay, isPatch, parsePatch, searchRules } from '../../../shared/pages'
+import { frenchDay, isPatch, loreBeats, parsePatch, searchRules } from '../../../shared/pages'
 import ile from '../assets/pages/ile.jpg'
 import { IMG, newsImage, PageTitle } from './ui'
 
 // Pages de lecture : patch notes, reglement, lore
 const Island = lazy(() => import('./Island'))
+// La camera va a la Cite dont on parle
+const shotFor = (title?: string): string | undefined => ['Frelsvík', 'Ravnholm', 'Skarvik', 'Tingnes'].find(name => title?.includes(name))
 
 export function Patch({ news, fallback }: { news: NewsItem[]; fallback: string[] }): React.JSX.Element {
   const list = news.filter(isPatch).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
@@ -60,31 +62,43 @@ export function Rules({ content }: { content: SiteContent }): React.JSX.Element 
   )
 }
 
+/** Le lore se lit une idee a la fois, comme une histoire : jamais de defilement, l'ile reste visible. */
 export function Lore({ content }: { content: SiteContent }): React.JSX.Element {
-  const [at, setAt] = useState(0)
-  const top = useRef<HTMLDivElement>(null)
+  const [[at, step], go] = useState<[number, number]>([0, 0])
   const chapter = content.lore[at] ?? content.lore[0]!
-  useEffect(() => { top.current?.scrollTo(0, 0) }, [at])
+  const beats = loreBeats(chapter)
+  const beat = beats[step] ?? beats[0]!
+  const names = beats.some(b => b.title)
+  const last = at === content.lore.length - 1 && step === beats.length - 1
+  const next = (): void => go(step < beats.length - 1 ? [at, step + 1] : last ? [at, step] : [at + 1, 0])
+  const back = (): void => go(step > 0 ? [at, step - 1] : at > 0 ? [at - 1, loreBeats(content.lore[at - 1]!).length - 1] : [0, 0])
+  const move = useRef({ next, back })
+  move.current = { next, back }
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
-      if (step) setAt(i => Math.max(0, Math.min(content.lore.length - 1, i + step)))
-    }
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'ArrowRight') move.current.next(); else if (e.key === 'ArrowLeft') move.current.back() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [content.lore.length])
+  }, [])
   return (
     <>
       <PageTitle>Lore</PageTitle>
       <div className="pg stage lo" style={{ backgroundImage: `url(${ile})` }}>
-        <Suspense fallback={null}><Island view={chapter.view} /></Suspense>
+        <Suspense fallback={null}><Island view={shotFor(beat.title) ?? chapter.view} /></Suspense>
         <div className="veil" />
-        <div className="lt scroll" ref={top} key={chapter.id}>
+        <div className="lt">
           <h2>{chapter.title}</h2>
-          <p className="lead">{chapter.lead}</p>
-          {chapter.blocks.map((b, i) => b.t === 'h' ? <h3 key={i}>{b.text}</h3> : <p key={i} className={b.t === 'q' ? 'quote' : undefined}>{b.text}</p>)}
+          {names && <nav className="ln" aria-label={chapter.title}>{beats.map((b, i) => b.title && <button type="button" key={b.title} aria-current={i === step} onClick={() => go([at, i])}>{b.title}</button>)}</nav>}
+          <div className="lb" key={`${at}-${step}`} aria-live="polite">
+            {beat.text && <p className={beat.quote && !beat.title ? 'say' : undefined}>{beat.text}</p>}
+            {beat.title && beat.quote && <p className="quote">{beat.quote}</p>}
+          </div>
         </div>
-        <nav className="lc" aria-label="Chapitres">{content.lore.map((c, i) => <button type="button" key={c.id} aria-current={i === at} onClick={() => setAt(i)}>{c.label}</button>)}</nav>
+        <div className="lp">
+          <span className="ld" role="img" aria-label={`${step + 1} sur ${beats.length}`}>{beats.map((_, i) => <i key={i} className={i <= step ? 'on' : undefined} />)}</span>
+          <button type="button" className="btn g sm" onClick={back} disabled={!at && !step}>Retour</button>
+          <button type="button" className="btn sm" onClick={next} disabled={last}>Suite</button>
+        </div>
+        <nav className="lc" aria-label="Chapitres">{content.lore.map((c, i) => <button type="button" key={c.id} aria-current={i === at} onClick={() => go([i, 0])}>{c.label}</button>)}</nav>
       </div>
     </>
   )

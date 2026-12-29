@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { AdmissionState, MapState, Profile, ProfileState } from '../src/shared/contracts'
-import { admissionSchema, BUNDLED_CONTENT, currentStep, endsIn, isMapInstalled, isPatch, levelVerdict, mapAllowed, parseBody, parsePatch, PAY_LINK_MS, payPhase, payReplySchema, playerGate, playtime, reportInput, searchRules, shopSchema, spaceSchema, voiceInput, wlSteps } from '../src/shared/pages'
+import { admissionSchema, BUNDLED_CONTENT, currentStep, endsIn, isMapInstalled, isPatch, levelVerdict, loreBeats, mapAllowed, parseBody, parsePatch, PAY_LINK_MS, payPhase, payReplySchema, playerGate, playtime, reportInput, searchRules, shopSchema, spaceSchema, voiceInput, wlSteps } from '../src/shared/pages'
 
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 
@@ -130,5 +130,16 @@ describe('boutique', () => {
     const shop = shopSchema.parse({ visible: true, amber: [{ id: '900000001', amount: 500, price: '4,99 €', image: 'http://x/y.png' }], subs: 'casse' })
     expect(shop).toMatchObject({ visible: true, open: false, subs: [], sub: null, paid: 0 })
     expect(shop.amber[0]?.image).toBeNull()
+  })
+})
+
+describe('lore : une idee a la fois', () => {
+  it('garde tout le texte, sans pas trop long', () => {
+    for (const chapter of BUNDLED_CONTENT.lore) {
+      const beats = loreBeats(chapter)
+      const all = beats.map(b => [b.title, b.text, b.title ? b.quote : ''].join(' ')).join(' ').replace(/\s+/g, ' ')
+      for (const b of chapter.blocks) for (const word of b.text.split(/\s+/)) expect(all).toContain(word)
+      expect(beats.every(b => b.text && b.text.length <= 340)).toBe(true)
+    }
   })
 })

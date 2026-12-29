@@ -4,8 +4,8 @@ import type { LoreView } from '../../../shared/contracts'
 
 /**
  * Vinheim en 3D, meme ile que le site (vinheim-admin, src/site/components/Island3D.tsx) : l'Ouest en automne, l'Est
- * sous la neige, une mer qui bouge. Ici la camera va au plan du chapitre de lore ouvert, et l'ile se decale vers la
- * droite pour laisser la place au texte. Sans WebGL, l'image du conteneur reste affichee.
+ * sous la neige, une mer qui bouge. Ici la camera va au plan du chapitre de lore ouvert, et l'ile se decale vers le
+ * haut pour laisser la place au texte. Sans WebGL, l'image du conteneur reste affichee.
  */
 
 const CITIES = [
@@ -64,7 +64,7 @@ function makeNoise(seed: number) {
   }
 }
 
-export default function Island3D({ view }: { view: LoreView }): React.JSX.Element {
+export default function Island3D({ view }: { view: LoreView | string }): React.JSX.Element {
   const viewRef = useRef(view)
   viewRef.current = view
   const host = useRef<HTMLDivElement>(null)
@@ -298,8 +298,8 @@ export default function Island3D({ view }: { view: LoreView }): React.JSX.Elemen
         H = el.clientHeight
         renderer.setSize(W, H, false)
         camera.aspect = W / Math.max(H, 1)
-        // L'ile a droite du texte
-        camera.setViewOffset(W, H, -W * 0.2, 0, W, H)
+        // L'ile au-dessus du texte
+        camera.setViewOffset(W, H, 0, H * 0.23, W, H)
       }
       resize()
       const ro = new ResizeObserver(resize)
@@ -311,9 +311,14 @@ export default function Island3D({ view }: { view: LoreView }): React.JSX.Elemen
         west: { pos: [-15, 6.5, 9.5], look: [-4.2, 1.2, -0.6] },
         east: { pos: [14.5, 8, 8.5], look: [4.4, 1.6, -1] },
         tingnes: { pos: [1.5, 4.4, 11.5], look: [0.3, 0.9, 2.4] },
+        // Une Cite de pres
+        Frelsvík: { pos: [-12.6, 4.4, 8.4], look: [-6.6, 0.8, 1.2] },
+        Ravnholm: { pos: [-8.6, 5.6, 5.2], look: [-3.2, 1, -2.6] },
+        Skarvik: { pos: [9.8, 6, 6.4], look: [4.6, 1.2, -1.2] },
+        Tingnes: { pos: [1.5, 4.4, 11.5], look: [0.3, 0.9, 2.4] },
       }
       // Etiquettes visibles par plan (index dans CITIES)
-      const SEEN: Record<string, number[]> = { overview: [0, 1, 2, 3], west: [0, 1], east: [2], tingnes: [3] }
+      const SEEN: Record<string, number[]> = { overview: [0, 1, 2, 3], west: [0, 1], east: [2], tingnes: [3], Frelsvík: [0], Ravnholm: [1], Skarvik: [2], Tingnes: [3] }
       const camPos = new THREE.Vector3()
       const camLook = new THREE.Vector3()
       const tgtPos = new THREE.Vector3()
@@ -322,8 +327,8 @@ export default function Island3D({ view }: { view: LoreView }): React.JSX.Elemen
         if (name === 'overview' || !SHOTS[name]) {
           // Vue d'ensemble : orbite lente ; a l'arrivee, la camera descend des nuages (ease-out)
           const angle = t * 0.035 + mouse.x * 0.25 + 0.5
-          const dist = (mobile ? 30 : 22) + (1 - intro) * 22
-          const elev = 8 + (1 - intro) * 16 + mouse.y * 1.2
+          const dist = (mobile ? 30 : 18) + (1 - intro) * 22
+          const elev = 7 + (1 - intro) * 16 + mouse.y * 1.2
           outPos.set(Math.sin(angle) * dist, elev, Math.cos(angle) * dist)
           outLook.set(0, (mobile ? 6 : 3.4) + (1 - intro) * 3, 0)
           return

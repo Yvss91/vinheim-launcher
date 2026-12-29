@@ -224,3 +224,30 @@ export const quizInput = z.object({ action: z.enum(['start', 'answer', 'blur']),
 export const VOICE_MAX_BYTES = 1_500_000
 export const voiceInput = z.object({ bytes: z.instanceof(ArrayBuffer).refine(b => b.byteLength > 0 && b.byteLength <= VOICE_MAX_BYTES), mime: z.string().regex(/^audio\/[\w.+-]+(;\s*codecs=[\w.,+-]+)?$/), durationMs: z.number().int().min(0).max(120_000), device: z.string().max(200) })
 export const reportInput = z.object({ text: z.string().trim().min(5, 'Décris le problème en quelques mots.').max(1000), category: z.enum(['joueur', 'bug', 'autre']) })
+
+// ------------------------------------------------------------------ Lore : une idee a la fois
+export type LoreBeat = { title?: string; text: string; quote?: string }
+/** Decoupe un chapitre en pas courts, sans rien couper du texte : intro, puis un pas par lieu ou par idee. */
+export function loreBeats(chapter: SiteContent['lore'][number], max = 240): LoreBeat[] {
+  const beats: LoreBeat[] = [{ text: chapter.lead }]
+  let title: string | undefined
+  for (const block of chapter.blocks) {
+    const now = beats[beats.length - 1]!
+    if (block.t === 'h') { title = block.text; beats.push({ title, text: '' }) }
+    else if (title) { if (block.t === 'q') now.quote = block.text; else now.text = now.text ? `${now.text} ${block.text}` : block.text }
+    else if (block.t === 'q' && plain(block.text).replace('.', '') === plain(chapter.title)) beats.push({ text: block.text })
+    else if (block.t === 'q') beats.push({ text: block.text, quote: block.text })
+    else {
+      // Une phrase ne se coupe jamais ; les phrases courtes se regroupent
+      let fresh = true
+      for (const phrase of block.text.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) ?? [block.text]) {
+        const line = phrase.trim(), cur = beats[beats.length - 1]!
+        const short = cur.text.length + line.length < (fresh ? max * 0.7 : max)
+        if (beats.length > 1 && !cur.quote && short) cur.text += (fresh ? '\n' : ' ') + line
+        else beats.push({ text: line })
+        fresh = false
+      }
+    }
+  }
+  return beats
+}

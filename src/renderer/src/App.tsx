@@ -13,6 +13,7 @@ import { Shop, type Payment } from './pages/Shop'
 import { Space, Tracking } from './pages/Space'
 import { PageTitle, type PageId } from './pages/ui'
 import { Apply, Closed, Connect } from './pages/Whitelist'
+import Sparks from './Sparks'
 
 // Launcher Vinheim v9 (1120 x 640 Electron transparent) :
 // - Haut sculpte (crete a epaules + double losange + coins graves + decroche haut-droite) et contour rouge vin en
@@ -27,7 +28,7 @@ const HERO_VIDEO_URL = ((import.meta.env.VITE_HERO_VIDEO_URL as string | undefin
 const DEFAULT_PATCH_NOTES = [
   'Combat & armes : 1M, bouclier & lance',
   'Grands chariots et stands de métier',
-  'Optimisations & ambiance VinlandHiver'
+  'Optimisations & ambiance hivernale'
 ]
 
 const NAV: Array<{ id: PageId; label: string; icon: React.JSX.Element }> = [
@@ -386,7 +387,7 @@ export default function App(): React.JSX.Element {
               <i className="v9-sw" />
             </button>
 
-            <div className="v9-ver">v{__APP_VERSION__}</div>
+            <div className="v9-ver"><button type="button" onClick={() => open(links?.site)}>vinheim.fr</button><span>v{__APP_VERSION__}</span></div>
           </div>
         </aside>
 
@@ -401,8 +402,7 @@ export default function App(): React.JSX.Element {
               ) : server.online ? (
                 <>
                   <span className="ok">EN LIGNE</span>
-                  <span>· {server.players} / {server.maxPlayers || 64} ·</span>
-                  <span className="dim">VinlandHiver</span>
+                  <span>· {server.players} joueur{server.players > 1 ? 's' : ''}</span>
                 </>
               ) : (
                 <span className="off">HORS LIGNE</span>
@@ -431,7 +431,7 @@ export default function App(): React.JSX.Element {
               {/* Barre basse des pages : meme etat et meme bouton que l'Accueil */}
               <footer className="dock" aria-live="polite">
                 <span className={isProblem ? 's is-err' : 's'}><b>{statusLead}</b>{page === 'me' && gate === 'apply' && draft !== 'idle' ? ` · ${draft === 'saving' ? 'Enregistrement…' : draft === 'saved' ? 'Enregistrée' : 'Pas enregistrée, vérifie ta connexion'}` : showDetail && statusDetail ? ` · ${statusDetail}` : ''}</span>
-                <div className="v9-bar"><i className={isProblem ? 'is-err' : undefined} style={{ width: `${Math.max(0, Math.min(100, progressPercent))}%` }} /></div>
+                <div className="v9-bar"><i className={isProblem ? 'is-err' : progressPercent > 0 && progressPercent < 100 ? 'is-hot' : undefined} style={{ width: `${Math.max(0, Math.min(100, progressPercent))}%` }} /></div>
                 {showDetail && progressLabel && <span className="s">{progressLabel}</span>}
                 {gate === 'login' || gate === 'apply' ? <span className="s">La carte arrive après ton écrit</span> : (gate === 'open' || page !== 'me' || upd) && <button type="button" className={mainDisabled ? 'p off' : 'p'} disabled={mainDisabled} onClick={() => void onMain()}>{isPlayReady && gate === 'open' && <svg viewBox="0 0 16 16"><polygon points="3,1.5 14,8 3,14.5" /></svg>}{mainLabel}</button>}
               </footer>
@@ -476,7 +476,7 @@ export default function App(): React.JSX.Element {
                 <span className={isProblem ? 'v9-prog-pct is-err' : 'v9-prog-pct'}>{progressLabel}</span>
               </div>
               <div className="v9-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}>
-                <i className={isProblem ? 'is-err' : undefined} style={{ width: `${Math.max(0, Math.min(100, progressPercent))}%` }} />
+                <i className={isProblem ? 'is-err' : progressPercent > 0 && progressPercent < 100 ? 'is-hot' : undefined} style={{ width: `${Math.max(0, Math.min(100, progressPercent))}%` }} />
               </div>
             </div>
 
@@ -559,6 +559,7 @@ export default function App(): React.JSX.Element {
 
       {/* Cadre sculpte fidele au pixel : crete a epaules, double losange, filet interne 4px, coins graves, ligne droite,
           et degrade rouge vin vertical 100% -> 0% opacite au milieu */}
+      <Sparks />
       <svg className="v9-frame" viewBox="0 0 1120 640" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id="v9RedFade" x1="0" y1="0" x2="0" y2="1">
@@ -584,6 +585,7 @@ export default function App(): React.JSX.Element {
         {/* Contour principal rouge vin en degrade vertical vers 0% au milieu */}
         <path
           d="M 24 30 L 66 30 L 76 23 L 90 23 L 106 8 L 122 23 L 136 23 L 146 30 L 716 30 Q 730 30 740 20 L 756 10 Q 766 10 780 10 L 1094 10 Q 1110 10 1110 26 L 1110 618 Q 1110 632 1096 632 L 24 632 Q 10 632 10 618 L 10 44 Q 10 30 24 30 Z"
+          className="v9-contour"
           stroke="url(#v9RedFade)"
           strokeWidth="2.2"
         />
