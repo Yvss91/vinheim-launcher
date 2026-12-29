@@ -6,7 +6,7 @@ export type HealthRow = { name: string; line: string; ok: boolean; action?: { la
 
 const FAQ: Array<[string, string]> = [
   ['Comment rejoindre le serveur ?', 'Dans Mon espace : QCM, test micro, dossier écrit, puis oral sur Discord.'],
-  ['J’ai raté le QCM', 'Tu peux le retenter 24 h après.'],
+  ['J’ai raté le QCM', 'L’heure du prochain essai s’affiche dans Mon espace.'],
   ['Il faut un micro ?', 'Oui, tout se joue à la voix. Tu le testes pendant ta candidature.'],
   ['Mon téléchargement est lent', 'Il reprend tout seul là où il s’est arrêté, même après un redémarrage du PC.'],
   ['Il y a des quêtes ?', 'Non. L’histoire, ce sont les joueurs qui la font.']
