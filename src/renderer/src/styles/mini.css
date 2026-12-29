@@ -92,6 +92,24 @@ button:disabled {
   overflow: hidden;
 }
 
+.v9-sparks {
+  position: absolute;
+  inset: 0;
+  width: 1120px;
+  height: 640px;
+  pointer-events: none;
+  z-index: 39;
+  clip-path: path('M 24 30 L 66 30 L 76 23 L 90 23 L 106 8 L 122 23 L 136 23 L 146 30 L 716 30 Q 730 30 740 20 L 756 10 Q 766 10 780 10 L 1094 10 Q 1110 10 1110 26 L 1110 618 Q 1110 632 1096 632 L 24 632 Q 10 632 10 618 L 10 44 Q 10 30 24 30 Z');
+}
+
+/* Ouverture : le metal chaud trace le contour, puis le launcher apparait */
+@media (prefers-reduced-motion: no-preference) {
+  .v9-shell { animation: v9-open 0.7s ease-out 0.25s backwards; }
+  .v9-contour { animation: v9-open 0.9s ease-out 0.9s backwards; }
+}
+
+@keyframes v9-open { from { opacity: 0; } }
+
 .v9-frame {
   position: absolute;
   inset: 0;
@@ -626,6 +644,10 @@ button:disabled {
   background: linear-gradient(90deg, #8a1720 0%, #d4323d 100%);
   box-shadow: 0 0 12px rgba(200, 46, 57, 0.5);
   transition: width 220ms var(--ease);
+}
+
+.v9-bar i.is-hot {
+  background: linear-gradient(90deg, transparent calc(100% - 26px), rgba(255, 176, 96, 0.85) 100%), linear-gradient(90deg, #8a1720 0%, #d4323d 100%);
 }
 
 .v9-bar i.is-err {
