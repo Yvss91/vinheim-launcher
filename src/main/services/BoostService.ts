@@ -11,6 +11,9 @@ const TARGETS: Record<string, number> = {
   'sg.ViewDistanceQuality': 1, 'sg.ShadowQuality': 1, 'sg.GlobalIlluminationQuality': 1, 'sg.ReflectionQuality': 1,
   'sg.PostProcessQuality': 1, 'sg.EffectsQuality': 1, 'sg.FoliageQuality': 1
 }
+// Qualite par defaut, sans le boost : « moyen » partout. Posee UNE fois : un joueur qui remonte ensuite ses reglages les garde
+const MEDIUM = 1
+const DEFAULTS = [...Object.keys(TARGETS), 'sg.AntiAliasingQuality', 'sg.TextureQuality', 'sg.ShadingQuality']
 // Mise a l'echelle : seulement si le joueur utilise TSR (1) en taille native (0) ; 1 = qualite. FSR et DLSS restent tels quels
 const UPSCALING = 'UpscalingQuality'
 
@@ -38,6 +41,11 @@ export function applyBoost(ini: string, previous: BoostBackup): { ini: string; b
   return { ini: text, backup }
 }
 
+// Ramene a « moyen » ce qui est au-dessus ; un reglage plus bas n'est jamais remonte
+export function applyMedium(ini: string): string {
+  return DEFAULTS.reduce((text, key) => Number(read(text, key) ?? 0) > MEDIUM ? write(text, key, String(MEDIUM)) : text, ini)
+}
+
 export function isGameRunning(): boolean {
   try {
     return /NanosWorld/i.test(execFileSync('tasklist', ['/FI', 'IMAGENAME eq NanosWorld-Win64-Shipping.exe', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 5_000 }))
@@ -50,23 +58,29 @@ export const gameSettingsFile = (): string => path.join(process.env.LOCALAPPDATA
 export type BoostResult = 'applied' | 'running' | 'missing'
 
 export class BoostService {
-  constructor(private readonly backupFile: string, private readonly iniFile = gameSettingsFile, private readonly running = isGameRunning) {}
+  constructor(private readonly backupFile: string, private readonly iniFile = gameSettingsFile, private readonly running = isGameRunning,
+    private readonly mediumFile = path.join(path.dirname(backupFile), 'qualite-moyenne.json')) {}
 
   async sync(on: boolean): Promise<BoostResult> {
     const file = this.iniFile()
     if (!existsSync(file)) return 'missing'
     const previous = await this.backup()
-    if (!on && Object.keys(previous).length === 0) return 'applied'
+    const first = !existsSync(this.mediumFile)
+    if (!on && !first && Object.keys(previous).length === 0) return 'applied'
     if (this.running()) return 'running'
     const raw = await readFile(file)
     // Unreal ecrit en UTF-16 des qu'un caractere n'est pas ASCII
     const utf16 = raw[0] === 0xff && raw[1] === 0xfe
     const text = raw.toString(utf16 ? 'utf16le' : 'utf8')
-    const next = on ? applyBoost(text, previous) : { ini: removeBoost(text, previous), backup: {} }
+    // « Moyen » d'abord : couper le boost rend alors cette qualite, pas l'ultra d'avant
+    const own = removeBoost(text, previous)
+    const base = first ? applyMedium(own) : own
+    const next = on ? applyBoost(base, {}) : { ini: base, backup: {} }
     // Les valeurs du joueur sont gardees avant d'etre remplacees : une coupure entre les deux ne les perd pas
     if (on) await this.replace(this.backupFile, JSON.stringify(next.backup, null, 2))
     if (next.ini !== text) await this.replace(file, Buffer.from(next.ini, utf16 ? 'utf16le' : 'utf8'))
     if (!on) await this.replace(this.backupFile, '{}')
+    if (first) await this.replace(this.mediumFile, '{}')
     return 'applied'
   }
 

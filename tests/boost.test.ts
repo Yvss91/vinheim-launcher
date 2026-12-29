@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { applyBoost, BoostService, removeBoost } from '../src/main/services/BoostService'
+import { applyBoost, applyMedium, BoostService, removeBoost } from '../src/main/services/BoostService'
 
 const INI = [
   '[ScalabilityGroups]', 'sg.GlobalIlluminationQuality=2', 'sg.ReflectionQuality=2', 'sg.ViewDistanceQuality=3', 'sg.AntiAliasingQuality=2',
@@ -36,14 +36,24 @@ describe('Boost FPS', () => {
     expect(removeBoost(ini.replace('sg.EffectsQuality=1', 'sg.EffectsQuality=3'), backup)).toContain('sg.EffectsQuality=3')
   })
 
+  it('qualite moyenne : baisse l’ultra, ne remonte rien', () => {
+    const ini = applyMedium(INI.replace('sg.TextureQuality=2', 'sg.TextureQuality=4'))
+    expect(ini).toContain('sg.TextureQuality=1\r\n')
+    expect(ini).toContain('sg.ViewDistanceQuality=1')
+    expect(ini).toContain('sg.ShadowQuality=0')
+    expect(ini).toContain('UpscalingQuality=0')
+  })
+
   describe('fichier', () => {
     let dir = ''
     let ini = ''
     beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'boost-')); ini = path.join(dir, 'GameUserSettings.ini') })
     afterEach(() => rm(dir, { recursive: true, force: true }))
+    const medium = (): Promise<void> => writeFile(path.join(dir, 'qualite-moyenne.json'), '{}') // qualite par defaut deja posee
     const service = (running = false): BoostService => new BoostService(path.join(dir, 'boost.json'), () => ini, () => running)
 
     it('allume puis coupe, en UTF-16 comme en UTF-8', async () => {
+      await medium()
       for (const original of [Buffer.from(INI, 'utf8'), Buffer.from('﻿' + INI, 'utf16le')]) {
         await writeFile(ini, original)
         expect(await service().sync(true)).toBe('applied')
@@ -60,7 +70,30 @@ describe('Boost FPS', () => {
       expect(await readFile(ini, 'utf8')).toBe(INI)
     })
 
+    it('sans boost : moyen au premier lancement, puis les choix du joueur sont gardes', async () => {
+      await writeFile(ini, INI)
+      expect(await service(true).sync(false)).toBe('running')
+      expect(await readFile(ini, 'utf8')).toBe(INI)
+      expect(await service().sync(false)).toBe('applied')
+      expect(await readFile(ini, 'utf8')).toBe(applyMedium(INI))
+      await writeFile(ini, INI)
+      expect(await service().sync(false)).toBe('applied')
+      expect(await readFile(ini, 'utf8')).toBe(INI)
+    })
+
+    it('boost deja allume : le couper rend la qualite moyenne, pas l’ultra d’avant', async () => {
+      await writeFile(ini, INI)
+      await medium()
+      await service().sync(true)
+      await rm(path.join(dir, 'qualite-moyenne.json'))
+      await service().sync(true)
+      expect(await readFile(ini, 'utf8')).toContain('UpscalingMethod=1,UpscalingQuality=1')
+      await service().sync(false)
+      expect(await readFile(ini, 'utf8')).toBe(applyMedium(INI))
+    })
+
     it('jamais allume : couper ne touche a rien', async () => {
+      await medium()
       await writeFile(ini, INI)
       expect(await service(true).sync(false)).toBe('applied')
     })
