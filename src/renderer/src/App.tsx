@@ -104,7 +104,7 @@ export default function App(): React.JSX.Element {
     return () => clearInterval(timer)
   }, [profile.status, refreshProfile])
   // Acces du joueur : candidature a faire, en lecture, oral, ou jeu ouvert (shared/pages.ts)
-  const gate = playerGate(profile, isMapInstalled(map))
+  const gate = playerGate(profile, isMapInstalled(map), wl)
   const linked = profile.status === 'linked'
   const loadWl = useCallback(async () => {
     const reply = await api.whitelist.state()
@@ -115,13 +115,22 @@ export default function App(): React.JSX.Element {
     const reply = await api.space.get()
     if (reply.ok) { setSpace(reply.data); setSiteError('') } else setSiteError(reply.error)
   }, [])
+  const application = linked ? profile.profile.application : null
   useEffect(() => {
     if (!linked) { setWl(null); setSpace(null); return }
     if (gate !== 'open') void loadWl()
     if (page === 'me' || gate === 'oral') void loadSpace()
-  }, [linked, gate, page, loadWl, loadSpace])
+  }, [linked, gate, page, application, loadWl, loadSpace])
+  // En attente de la douane, page ouverte : la reponse arrive toute seule
+  useEffect(() => {
+    if (page !== 'me' || (gate !== 'wait' && gate !== 'oral')) return
+    const timer = setInterval(() => { void loadWl(); void loadSpace() }, 20_000)
+    return () => clearInterval(timer)
+  }, [page, gate, loadWl, loadSpace])
   // Le site a change d'avis (dossier envoye, accepte...) : le profil suit
   useEffect(() => { if (wl && (wl.gate === 'whitelisted' || wl.gate === 'status')) void refreshProfile() }, [wl, refreshProfile])
+  // Reponses tapees gardees ici : changer de page et revenir ne montre jamais un vieux brouillon
+  const keepAnswers = useCallback((answers: Record<string, string>) => setWl(w => w && { ...w, application: { ...(w.application ?? { status: 'draft', reviewerNote: null, updatedAt: '' }), answers } }), [])
   const goTo = (id: PageId): void => { setArticle(null); setSiteError(''); setPage(id) }
   const readNews = (item: NewsItem): void => { setPage(isPatch(item) ? 'patch' : 'news'); setArticle(news.some(n => n.id === item.id) ? item.id : null) }
   const logout = (): void => { void api.profile.logout().then(state => { setProfile(state); setPage('home') }) }
@@ -268,14 +277,14 @@ export default function App(): React.JSX.Element {
   function renderMe(): React.JSX.Element {
     if (profile.status !== 'linked') return <><PageTitle>{gate === 'open' ? 'Mon espace' : 'Rejoindre Vinheim'}</PageTitle><Connect profile={profile} wl={null} invite={links?.discord ?? ''} onLink={linkAccount} openUrl={open} reload={refreshProfile} /></>
     if (gate === 'open') return <Space profile={profile.profile} space={space} error={siteError} retry={() => void loadSpace()} onLogout={logout} openShop={() => open(links ? `${links.site}/compte` : undefined)} />
-    if (gate === 'wait' || gate === 'oral') return <Tracking status={profile.profile.application ?? ''} space={space} wl={wl} openUrl={open} />
+    if (gate === 'wait' || gate === 'oral') return <Tracking status={(wl?.gate === 'status' && wl.application?.status) || (profile.profile.application ?? '')} space={space} wl={wl} openUrl={open} />
     return (
       <>
         <PageTitle>Rejoindre Vinheim</PageTitle>
         {!wl ? <div className="pg empty">{siteError ? <><p>{siteError}</p><button type="button" className="btn g" onClick={() => void loadWl()}>Réessayer</button></> : <p>Chargement…</p>}</div>
           : wl.gate === 'connect' ? <Connect profile={profile} wl={wl} invite={wl.invite || links?.discord || ''} onLink={linkAccount} openUrl={open} reload={loadWl} />
             : wl.gate === 'closed' ? <Closed wl={wl} openUrl={open} />
-              : <Apply wl={wl} reload={loadWl} onSaved={setDraft} />}
+              : <Apply wl={wl} reload={loadWl} onSaved={setDraft} onAnswers={keepAnswers} />}
       </>
     )
   }

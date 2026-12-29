@@ -32,7 +32,7 @@ export function Connect({ profile, wl, invite, onLink, openUrl, reload }: { prof
   )
 }
 
-export function Apply({ wl, reload, onSaved }: { wl: AdmissionState; reload: Reload; onSaved: (state: 'saving' | 'saved' | 'error') => void }): React.JSX.Element {
+export function Apply({ wl, reload, onSaved, onAnswers }: { wl: AdmissionState; reload: Reload; onAnswers: (answers: Record<string, string>) => void; onSaved: (state: 'saving' | 'saved' | 'error') => void }): React.JSX.Element {
   const steps = wlSteps(wl)
   const [answers, setAnswers] = useState<Record<string, string>>(wl.application?.answers ?? {})
   const reach = currentStep(wl, answers)
@@ -40,6 +40,9 @@ export function Apply({ wl, reload, onSaved }: { wl: AdmissionState; reload: Rel
   const [error, setError] = useState('')
   const [miss, setMiss] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Dossier refuse : on le dit d'abord, le joueur choisit de recommencer
+  const [refused, setRefused] = useState(wl.application?.status === 'rejected')
+  const [note] = useState(wl.application?.reviewerNote ?? null)
   const step = steps[Math.min(at, steps.length - 1)]!
   const go = (i: number): void => { setError(''); setMiss(false); setAt(Math.max(1, Math.min(steps.length - 1, i))) }
 
@@ -56,6 +59,7 @@ export function Apply({ wl, reload, onSaved }: { wl: AdmissionState; reload: Rel
   const change = (id: string, value: string): void => {
     latest.current = { ...latest.current, [id]: value }
     setAnswers(latest.current)
+    onAnswers(latest.current)
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => void save(), 1_200)
   }
@@ -73,7 +77,16 @@ export function Apply({ wl, reload, onSaved }: { wl: AdmissionState; reload: Rel
     setBusy(false)
   }
 
-  const note = wl.application?.reviewerNote
+  if (refused) return (
+    <div className="pg stage">
+      <Bg src={IMG.col} shade={SHADE} />
+      <div className="cn">
+        <h2>Ta candidature<br />n’est pas retenue</h2>
+        {note && <p className="note"><b>Le mot de la douane</b>{note}</p>}
+        <button type="button" className="btn" onClick={() => setRefused(false)}>Refaire mon dossier</button>
+      </div>
+    </div>
+  )
   const nextLabel = steps[at + 1]?.label
   return (
     <div className="pg cd">
@@ -96,7 +109,7 @@ export function Apply({ wl, reload, onSaved }: { wl: AdmissionState; reload: Rel
           ) : (
             <div className="fm">
               <div className="scroll">
-                {note && <p className="note"><b>La douane te demande de corriger</b>{note}</p>}
+                {note && wl.application?.status === 'changes_requested' && <p className="note"><b>La douane te demande de corriger</b>{note}</p>}
                 <div className="fl">
                   {(step.questions ?? []).map(q => (
                     <div key={q.id} className={q.type === 'long' ? 'w' : undefined}>

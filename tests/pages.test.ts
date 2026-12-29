@@ -17,12 +17,18 @@ const wl = (over: Partial<AdmissionState> = {}): AdmissionState => ({
 })
 
 describe('acces du joueur', () => {
-  it('whitelist, staff, serveur ouvert : jeu ouvert', () => {
-    for (const over of [{ whitelisted: true }, { staff: true }, { whitelistOff: true }, { application: 'accepted' }]) expect(playerGate(linked(over), false)).toBe('open')
+  it('whitelist, serveur ouvert : jeu ouvert ; un staff candidate comme les autres', () => {
+    for (const over of [{ whitelisted: true }, { whitelistOff: true }, { application: 'accepted' }]) expect(playerGate(linked(over), false)).toBe('open')
   })
   it('chaque etat du dossier', () => {
     expect(['draft', 'changes_requested', 'rejected', null].map(application => playerGate(linked({ application }), true))).toEqual(['apply', 'apply', 'apply', 'apply'])
     expect(['submitted', 'under_review', 'written_ok'].map(application => playerGate(linked({ application }), true))).toEqual(['wait', 'wait', 'oral'])
+  })
+  it('un staff non whiteliste candidate, et l’etat de la candidature passe avant un profil en retard', () => {
+    expect(playerGate(linked({ staff: true }), true)).toBe('apply')
+    expect(playerGate(linked(), true, { gate: 'whitelisted', application: null })).toBe('open')
+    expect(playerGate(linked({ application: 'draft' }), true, { gate: 'status', application: { status: 'written_ok', answers: {}, reviewerNote: null, updatedAt: '' } })).toBe('oral')
+    expect(playerGate(linked({ application: 'draft' }), true, { gate: 'form', application: null })).toBe('apply')
   })
   it('compte pas lie : un joueur qui a la carte joue comme avant, un nouveau venu candidate, site coupe = pas de blocage', () => {
     expect(playerGate({ status: 'none' }, true)).toBe('open')

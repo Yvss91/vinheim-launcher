@@ -102,10 +102,12 @@ export type PlayerGate = 'open' | 'login' | 'apply' | 'wait' | 'oral'
 
 /** `mapInstalled` : un joueur qui a deja la carte et n'a jamais lie son compte joue comme avant. Le serveur de jeu
  *  tranche toujours : cet etat ne sert qu'a l'affichage et au moment ou la carte se telecharge. */
-export function playerGate(state: ProfileState, mapInstalled: boolean): PlayerGate {
+export function playerGate(state: ProfileState, mapInstalled: boolean, wl: Pick<AdmissionState, 'gate' | 'application'> | null = null): PlayerGate {
   if (state.status !== 'linked') return mapInstalled || (state.status === 'none' && state.offline) ? 'open' : 'login'
-  const p = state.profile
-  if (p.whitelisted || p.whitelistOff || p.staff || p.application === 'accepted') return 'open'
+  // Un membre du staff candidate comme un joueur (Yassi, 2026-12-18). L'etat lu sur la candidature passe avant le
+  // profil : il connait aussi la whitelist donnee par le compte Discord.
+  const p = wl?.gate === 'whitelisted' ? { ...state.profile, whitelisted: true } : wl?.gate === 'status' || wl?.gate === 'form' ? { ...state.profile, application: wl.application?.status ?? null } : state.profile
+  if (p.whitelisted || p.whitelistOff || p.application === 'accepted') return 'open'
   if (p.application === 'written_ok') return 'oral'
   return p.application === 'submitted' || p.application === 'under_review' ? 'wait' : 'apply'
 }
