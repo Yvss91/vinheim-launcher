@@ -90,8 +90,8 @@ describe('telechargement blinde de la map', () => {
     emit: state => states.push(state), log: () => undefined,
     retry: { attempts: 5, baseDelayMs: 20, maxDelayMs: 50, stallMs: 300, corruptAttempts: 3 }, freeSpace: async () => null, ...over
   })
-  const installed = (name: string): string => path.join(dir, 'game', 'Assets', 'vinheim', name)
-  const staged = (name: string): string => path.join(dir, 'game', '.vinheim-maj', 'Assets', 'vinheim', `${name}.part`)
+  const installed = (name: string): string => path.join(dir, 'game', 'Server', 'Assets', 'vinheim', name)
+  const staged = (name: string): string => path.join(dir, 'game', 'Server', '.vinheim-maj', 'Assets', 'vinheim', `${name}.part`)
   const until = async (test: () => boolean, ms = 3000): Promise<void> => {
     const end = Date.now() + ms
     while (!test()) { if (Date.now() > end) throw new Error('delai depasse'); await new Promise(resolve => setTimeout(resolve, 5)) }
@@ -248,7 +248,7 @@ describe('telechargement blinde de la map', () => {
     expect((await next.download()).status).toBe('ready')
     expect(states.some(s => s.status === 'verifying')).toBe(true)
     expect(sha(await readFile(installed('carte.pak')))).toBe(sha(v2))
-    expect(existsSync(path.join(dir, 'game', '.vinheim-maj'))).toBe(false)
+    expect(existsSync(path.join(dir, 'game', 'Server', '.vinheim-maj'))).toBe(false)
   })
 
   it('disque plein : refuse de commencer et dit combien liberer', async () => {

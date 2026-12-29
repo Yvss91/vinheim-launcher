@@ -51,6 +51,7 @@ Tout ce qui concerne le joueur se lit et se fait dans le launcher ; le site gard
 
 - **Actualités** et **Patch Notes** : panel > Actus et launcher. Une actu avec l’étiquette `Patch Notes` va dans la page Patch Notes ; son texte se découpe avec des lignes `Nouveau`, `Amélioré`, `Corrigé`, puis une ligne `- ...` par changement.
 - **Règlement** et **Lore** : `/api/public/contenu` du site, gardés sur le disque ; sans site, la copie livrée (`src/shared/textes.json`).
+- **Boutique** : offres, prix et images de la Vitrine du panel (`/api/launcher/shop`), relus toutes les minutes ; page masquée dans le panel = pas d’onglet. Le paiement s’ouvre dans le navigateur.
 - **Mon espace** : comptes à relier, candidature (QCM, test micro, dossier), suivi, puis personnage, clan, achats, compte. C’est le site qui vérifie tout.
 - **Aide** : ce qui bloque sur le PC, questions fréquentes, signalement au staff.
 

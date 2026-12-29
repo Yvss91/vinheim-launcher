@@ -54,13 +54,22 @@ export function parseMapManifest(raw: unknown): { ok: true; manifest: MapManifes
 
 // Ce que le launcher sait deja avoir pose sur le disque (map-state.json)
 // mtime = date du fichier quand le launcher l'a pose : si elle change, le fichier a ete touche -> retelecharge
-export type LocalMapRecord = { version: string | null; files: Record<string, { size: number; sha256: string; mtime?: number }> }
+// root = 'Server' : les fichiers sont dans <nanos world>/Server ; absent = registre d'un launcher jusqu'a la 0.4.20 (carte dans
+// <nanos world>/Assets, que le jeu ne lit pas). legacy = ce qui reste a sortir de cet ancien dossier (jeu ouvert).
+type LocalFiles = Record<string, { size: number; sha256: string; mtime?: number }>
+export type LocalMapRecord = { version: string | null; root?: 'Server'; files: LocalFiles; legacy?: LocalFiles }
 export const emptyMapRecord = (): LocalMapRecord => ({ version: null, files: {} })
 
 export const localMapRecordSchema = z.object({
   version: z.string().nullable().catch(null),
+  root: z.literal('Server').optional().catch(undefined),
+  legacy: z.record(z.string(), z.object({ size: z.number(), sha256: z.string(), mtime: z.number().optional() })).optional().catch(undefined),
   files: z.record(z.string(), z.object({ size: z.number(), sha256: z.string(), mtime: z.number().optional() })).catch({})
 }).catch(emptyMapRecord())
+
+// Assets.toml : le serveur le reecrit et le jeu reprend sa version (6 Ko) a la connexion. Present = bon, sinon le launcher et
+// le jeu se le remplaceraient a tour de role et le launcher annoncerait une mise a jour a chaque lancement.
+export function isGameManaged(file: string): boolean { return /^Assets\/[^/]+\/Assets\.toml$/i.test(file) }
 
 // Fichiers a (re)telecharger : absents, modifies dans le manifeste, ou dont la taille sur disque ne colle plus.
 // sizeOnDisk(path) = taille du fichier, null s'il n'existe pas ; mtimeOnDisk(path) = sa date (facultatif).
@@ -68,6 +77,7 @@ export function planMapDownload(manifest: MapManifest, local: LocalMapRecord, si
   const files = manifest.files.filter(file => {
     const known = local.files[file.path]
     if (!known || known.sha256 !== file.sha256 || known.size !== file.size) return true
+    if (isGameManaged(file.path)) return sizeOnDisk(file.path) === null
     if (sizeOnDisk(file.path) !== file.size) return true
     // fichier modifie depuis que le launcher l'a pose et verifie (antivirus, copie a la main, disque abime...)
     if (known.mtime !== undefined && mtimeOnDisk) { const m = mtimeOnDisk(file.path); if (m !== null && Math.abs(m - known.mtime) > 2000) return true }
