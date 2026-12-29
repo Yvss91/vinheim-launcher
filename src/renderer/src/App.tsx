@@ -135,6 +135,9 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!linked) { setShop(null); setPay(null); return }
     void loadShop()
+    // boutique masquee ou ouverte dans le panel : l'onglet suit dans la minute, sans rien toucher
+    const timer = setInterval(() => void loadShop(), 60_000)
+    return () => clearInterval(timer)
   }, [linked, page, loadShop])
   // Paiement ouvert dans le navigateur : l'achat arrive tout seul, meme depuis une autre page
   const payOpen = pay?.phase === 'wait'
