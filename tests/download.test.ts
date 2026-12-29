@@ -166,7 +166,8 @@ describe('telechargement blinde de la map', () => {
     await setup()
     const data = big('b', 1024 * 1024)
     publish('1', { 'b.pak': data })
-    behaviour = { chunk: 32 * 1024, delayMs: 5 }
+    // assez lent pour que l'etat (emis par intervalles) montre le milieu du fichier, aussi hors de Windows
+    behaviour = { chunk: 32 * 1024, delayMs: 20 }
     const states: MapState[] = []
     const before = service(states)
     await before.check()
