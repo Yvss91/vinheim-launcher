@@ -122,6 +122,10 @@ export const IPC = {
   newsEvents: 'news:events',
   contentGet: 'content:get',
   spaceGet: 'space:get',
+  shopGet: 'shop:get',
+  shopBuy: 'shop:buy',
+  shopStop: 'shop:stop',
+  shopCreator: 'shop:creator',
   wlState: 'wl:state',
   wlSave: 'wl:save',
   wlQuiz: 'wl:quiz',
@@ -175,6 +179,18 @@ export type PlayerSpace = {
   oral: { when: string; note: string; at: string } | null
   waitingRoomUrl: string | null
 }
+// Boutique : offres de la Vitrine du panel. id absent = pas en vente pour l'instant ; paid = nombre d'achats payes
+export type ShopState = {
+  visible: boolean
+  open: boolean
+  steamLinked: boolean
+  blocked: boolean
+  amber: Array<{ id: string; amount: number; price: string; best: boolean; bonus: number; image: string | null }>
+  subs: Array<{ id: string | null; tier: string; label: string; price: string; perks: string[]; image: string | null }>
+  sub: { tier: string; end: string; stopping: boolean } | null
+  creator: string | null
+  paid: number
+}
 // Reponse d'un appel au site : la donnee, ou la phrase a montrer au joueur
 export type SiteReply<T> = { ok: true; data: T } | { ok: false; error: string; status: number }
 
@@ -197,6 +213,13 @@ export type VinheimDesktopApi = {
   // Reglement et lore : ceux du site, sinon la copie livree avec le launcher
   content: { get(): Promise<SiteContent> }
   space: { get(): Promise<SiteReply<PlayerSpace>> }
+  // Boutique : buy ouvre la page de paiement dans le navigateur et rend le nombre d'achats payes avant celui-ci
+  shop: {
+    get(): Promise<SiteReply<ShopState>>
+    buy(offerId: string): Promise<SiteReply<{ paid: number }>>
+    stop(): Promise<SiteReply<null>>
+    creator(code: string): Promise<SiteReply<null>>
+  }
   // Whitelist, avec le jeton du compte ; steam = relier Steam dans le navigateur
   whitelist: {
     state(): Promise<SiteReply<AdmissionState>>

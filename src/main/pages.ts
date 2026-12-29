@@ -2,7 +2,7 @@ import { ipcMain } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import type { ZodError } from 'zod'
 import { IPC, type SiteContent, type SiteReply } from '../shared/contracts'
-import { admissionSchema, BUNDLED_CONTENT, quizInput, quizReplySchema, reportInput, saveInput, siteContentSchema, spaceSchema, voiceInput } from '../shared/pages'
+import { admissionSchema, BUNDLED_CONTENT, creatorInput, offerInput, payReplySchema, quizInput, quizReplySchema, reportInput, saveInput, shopSchema, siteContentSchema, spaceSchema, voiceInput } from '../shared/pages'
 import type { AccountService } from './services/AccountService'
 
 // Pages internes du launcher : textes du site, whitelist, espace joueur, signalement. La fenetre demande une action
@@ -39,6 +39,21 @@ export function registerPages(deps: Deps): void {
   ipcMain.handle(IPC.contentGet, () => content())
   ipcMain.handle(IPC.profileLogout, () => account.logout())
   ipcMain.handle(IPC.spaceGet, () => account.authed('/api/launcher/space', data => spaceSchema.parse(data)))
+  ipcMain.handle(IPC.shopGet, () => account.authed('/api/launcher/shop', data => shopSchema.parse(data)))
+  ipcMain.handle(IPC.shopBuy, async (_event, raw: unknown) => {
+    const input = offerInput.safeParse(raw)
+    if (!input.success) return refused(input.error)
+    const reply = await account.authed('/api/launcher/shop', data => payReplySchema.parse(data), json({ action: 'buy', offerId: input.data }))
+    if (!reply.ok) return reply
+    await deps.openUrl(`${deps.panelUrl}/paiement/${reply.data.url}`)
+    return { ok: true, data: { paid: reply.data.paid } }
+  })
+  ipcMain.handle(IPC.shopStop, () => account.authed('/api/launcher/shop', () => null, json({ action: 'stop' })))
+  ipcMain.handle(IPC.shopCreator, (_event, raw: unknown) => {
+    const input = creatorInput.safeParse(raw)
+    if (!input.success) return refused(input.error)
+    return account.authed('/api/launcher/shop', () => null, json({ action: 'creator', code: input.data }))
+  })
   ipcMain.handle(IPC.steamLink, () => deps.openUrl(`${deps.panelUrl}/launcher/steam`))
   ipcMain.handle(IPC.wlState, () => account.authed('/api/public/admission', data => admissionSchema.parse(data)))
   ipcMain.handle(IPC.wlSave, async (_event, raw: unknown) => {

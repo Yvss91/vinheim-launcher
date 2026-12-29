@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AdmissionState, MapState, NewsItem, PlayerSpace, ProfileState, SiteContent } from './contracts'
+import type { AdmissionState, MapState, NewsItem, PlayerSpace, ProfileState, ShopState, SiteContent } from './contracts'
 import bundled from './textes.json'
 
 // Logique des pages internes du launcher (actualites, patch notes, reglement, lore, whitelist, mon espace) :
@@ -195,6 +195,28 @@ export const spaceSchema = z.object({
   oral: z.object({ when: z.string(), note: str, at: z.string() }).nullable().catch(null),
   waitingRoomUrl: https
 }) satisfies z.ZodType<PlayerSpace>
+
+export const shopSchema = z.object({
+  visible: z.boolean().catch(false),
+  open: z.boolean().catch(false),
+  steamLinked: z.boolean().catch(false),
+  blocked: z.boolean().catch(false),
+  amber: z.array(z.object({ id: z.string(), amount: z.number(), price: str, best: z.boolean().catch(false), bonus: num, image: https })).catch([]),
+  subs: z.array(z.object({ id: nstr, tier: z.string(), label: z.string(), price: str, perks: z.array(z.string()).catch([]), image: https })).catch([]),
+  sub: z.object({ tier: z.string(), end: z.string(), stopping: z.boolean().catch(false) }).nullable().catch(null),
+  creator: nstr,
+  paid: num
+}) satisfies z.ZodType<ShopState>
+export const offerInput = z.string().regex(/^\d{1,20}$/)
+export const creatorInput = z.string().trim().max(32)
+/** Lien rendu par le site : seul le jeton est garde, l'adresse est toujours celle du site officiel. */
+export const payReplySchema = z.object({ url: z.string().transform((url, ctx) => /\/paiement\/([A-Za-z0-9]{10})$/.exec(url)?.[1] ?? (ctx.addIssue('lien de paiement illisible'), z.NEVER)), paid: num })
+
+/** Le lien de paiement du site vit 30 minutes. */
+export const PAY_LINK_MS = 30 * 60_000
+export type PayPhase = 'wait' | 'done' | 'expired'
+/** Un achat de plus qu'au depart = le paiement est passe, meme si le lien a expire entre-temps. */
+export const payPhase = (before: number, paid: number, openedAt: number, now: number): PayPhase => paid > before ? 'done' : now - openedAt > PAY_LINK_MS ? 'expired' : 'wait'
 
 // ------------------------------------------------------------------ Demandes de la fenetre, verifiees avant envoi au site
 export const saveInput = z.object({ answers: z.record(z.string().max(40), z.string().max(4000)), submit: z.boolean() })

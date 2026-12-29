@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AdmissionState, GameDetection, MapState, NanosState, NewsEvent, NewsItem, PlayerSpace, ProfileState, ServerStatus, SiteContent, UpdateState } from '../../shared/contracts'
-import { BUNDLED_CONTENT, currentStep, isMapInstalled, isPatch, parsePatch, playerGate, wlSteps } from '../../shared/pages'
+import type { AdmissionState, GameDetection, MapState, NanosState, NewsEvent, NewsItem, PlayerSpace, ProfileState, ServerStatus, ShopState, SiteContent, UpdateState } from '../../shared/contracts'
+import { BUNDLED_CONTENT, currentStep, isMapInstalled, isPatch, parsePatch, payPhase, playerGate, wlSteps } from '../../shared/pages'
 import { computeView, launcherUpdateView, mapLine } from '../../shared/status'
 import logo from './assets/vinheim-logo-officiel.png'
 import heroBg from './assets/hero-bastion-hiver.jpg'
@@ -9,6 +9,7 @@ import fallbackNewsBg from './assets/news-chariots.jpg'
 import Help, { type HealthRow } from './pages/Help'
 import News from './pages/News'
 import { Lore, Patch, Rules } from './pages/Reading'
+import { Shop, type Payment } from './pages/Shop'
 import { Space, Tracking } from './pages/Space'
 import { PageTitle, type PageId } from './pages/ui'
 import { Apply, Closed, Connect } from './pages/Whitelist'
@@ -35,6 +36,8 @@ const NAV: Array<{ id: PageId; label: string; icon: React.JSX.Element }> = [
   { id: 'patch', label: 'Patch Notes', icon: <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h6M9 15h6" /></svg> },
   { id: 'rules', label: 'Règlement', icon: <svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2zM9 8h6M9 12h6" /></svg> },
   { id: 'lore', label: 'Lore', icon: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><polygon points="16,8 14,14 8,16 10,10" /></svg> },
+  // sac de Lucide, comme les autres pictogrammes au trait
+  { id: 'shop', label: 'Boutique', icon: <svg viewBox="0 0 24 24"><path d="M16 10a4 4 0 0 1-8 0M3.1 6h17.8M3.4 5.5a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.7a2 2 0 0 0-.4-1.2l-2-2.7A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z" /></svg> },
   { id: 'me', label: 'Mon espace', icon: <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1.4-3.8 4.4-5.5 7.5-5.5s6.1 1.7 7.5 5.5" /></svg> },
   { id: 'help', label: 'Aide', icon: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2.9-1.2 1.8M12 17.2h.01" /></svg> }
 ]
@@ -59,6 +62,9 @@ export default function App(): React.JSX.Element {
   const [content, setContent] = useState<SiteContent>(BUNDLED_CONTENT)
   const [wl, setWl] = useState<AdmissionState | null>(null)
   const [space, setSpace] = useState<PlayerSpace | null>(null)
+  const [shop, setShop] = useState<ShopState | null>(null)
+  const [shopError, setShopError] = useState('')
+  const [pay, setPay] = useState<Payment | null>(null)
   const [siteError, setSiteError] = useState('')
   const [draft, setDraft] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
@@ -115,12 +121,35 @@ export default function App(): React.JSX.Element {
     const reply = await api.space.get()
     if (reply.ok) { setSpace(reply.data); setSiteError('') } else setSiteError(reply.error)
   }, [])
+  const loadShop = useCallback(async () => {
+    const reply = await api.shop.get()
+    if (reply.ok) { setShop(reply.data); setShopError('') } else setShopError(reply.error)
+  }, [])
   const application = linked ? profile.profile.application : null
   useEffect(() => {
     if (!linked) { setWl(null); setSpace(null); return }
     if (gate !== 'open') void loadWl()
     if (page === 'me' || gate === 'oral') void loadSpace()
   }, [linked, gate, page, application, loadWl, loadSpace])
+  // Offres relues a chaque ouverture : un prix change dans le panel se voit tout de suite
+  useEffect(() => {
+    if (!linked) { setShop(null); setPay(null); return }
+    void loadShop()
+  }, [linked, page, loadShop])
+  // Paiement ouvert dans le navigateur : l'achat arrive tout seul, meme depuis une autre page
+  const payOpen = pay?.phase === 'wait'
+  useEffect(() => {
+    if (!payOpen) return
+    const timer = setInterval(() => void loadShop(), 4_000)
+    return () => clearInterval(timer)
+  }, [payOpen, loadShop])
+  useEffect(() => {
+    if (!shop) return
+    setPay(p => {
+      const phase = p?.phase === 'wait' ? payPhase(p.before, shop.paid, p.openedAt, Date.now()) : null
+      return p && phase && phase !== p.phase ? { ...p, phase } : p
+    })
+  }, [shop])
   // En attente de la douane, page ouverte : la reponse arrive toute seule
   useEffect(() => {
     if (page !== 'me' || (gate !== 'wait' && gate !== 'oral')) return
@@ -276,7 +305,7 @@ export default function App(): React.JSX.Element {
 
   function renderMe(): React.JSX.Element {
     if (profile.status !== 'linked') return <><PageTitle>{gate === 'open' ? 'Mon espace' : 'Rejoindre Vinheim'}</PageTitle><Connect profile={profile} wl={null} invite={links?.discord ?? ''} onLink={linkAccount} openUrl={open} reload={refreshProfile} /></>
-    if (gate === 'open') return <Space profile={profile.profile} space={space} error={siteError} retry={() => void loadSpace()} onLogout={logout} openShop={() => open(links ? `${links.site}/compte` : undefined)} />
+    if (gate === 'open') return <Space profile={profile.profile} space={space} error={siteError} retry={() => void loadSpace()} onLogout={logout} openShop={shop?.visible ? () => goTo('shop') : undefined} />
     if (gate === 'wait' || gate === 'oral') return <Tracking status={(wl?.gate === 'status' && wl.application?.status) || (profile.profile.application ?? '')} space={space} wl={wl} openUrl={open} />
     return (
       <>
@@ -303,8 +332,8 @@ export default function App(): React.JSX.Element {
           </div>
 
           <nav className="v9-nav" aria-label="Navigation principale">
-            {NAV.map(item => (
-              <button key={item.id} type="button" className={page === item.id ? 'active' : undefined} aria-current={page === item.id ? 'page' : undefined} onClick={() => goTo(item.id)}>
+            {NAV.filter(item => item.id !== 'shop' || shop?.visible || page === 'shop').map(item => (
+              <button key={item.id} type="button" className={page === item.id ? (item.id === 'shop' ? 'active or' : 'active') : undefined} aria-current={page === item.id ? 'page' : undefined} onClick={() => goTo(item.id)}>
                 {item.icon}
                 <span>{item.label}</span>
                 {item.id === 'me' && (gate === 'apply' || gate === 'oral') && <i className="dotn" role="img" aria-label="À faire" />}
@@ -393,6 +422,7 @@ export default function App(): React.JSX.Element {
                 : page === 'patch' ? <Patch news={news} fallback={DEFAULT_PATCH_NOTES} />
                   : page === 'rules' ? <Rules content={content} />
                     : page === 'lore' ? <Lore content={content} />
+                      : page === 'shop' ? <Shop shop={shop} error={shopError} pay={pay} setPay={setPay} reload={loadShop} onDiscord={() => open(links?.help || links?.discord)} />
                       : page === 'help' ? <Help rows={health} linked={linked} onDiscord={() => open(links?.help || links?.discord)} />
                         : renderMe()}
               {/* Barre basse des pages : meme etat et meme bouton que l'Accueil */}

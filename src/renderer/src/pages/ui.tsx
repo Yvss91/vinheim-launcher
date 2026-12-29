@@ -14,7 +14,7 @@ const NEWS_IMAGES = [archers, port, marche, col, plage]
 /** Image d'une actu ; sans image dans le panel, une vue de la bande-annonce, toujours la meme pour une actu donnee. */
 export const newsImage = (n: { id: string; imageUrl?: string }): string => n.imageUrl || NEWS_IMAGES[[...n.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % NEWS_IMAGES.length]!
 
-export type PageId = 'home' | 'news' | 'patch' | 'rules' | 'lore' | 'me' | 'help'
+export type PageId = 'home' | 'news' | 'patch' | 'rules' | 'lore' | 'shop' | 'me' | 'help'
 
 export function PageTitle({ children, tabs, active, onTab, onBack }: { children: ReactNode; tabs?: string[]; active?: string; onTab?: (tab: string) => void; onBack?: () => void }): React.JSX.Element {
   return (

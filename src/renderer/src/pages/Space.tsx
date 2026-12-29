@@ -38,7 +38,7 @@ export function Tracking({ status, space, wl, openUrl }: { status: string; space
   )
 }
 
-export function Space({ profile, space, error, retry, onLogout, openShop }: { profile: Extract<ProfileState, { status: 'linked' }>['profile']; space: PlayerSpace | null; error: string; retry: () => void; onLogout: () => void; openShop: () => void }): React.JSX.Element {
+export function Space({ profile, space, error, retry, onLogout, openShop }: { profile: Extract<ProfileState, { status: 'linked' }>['profile']; space: PlayerSpace | null; error: string; retry: () => void; onLogout: () => void; openShop?: () => void }): React.JSX.Element {
   const [tab, setTab] = useState(TABS[0]!)
   const [sure, setSure] = useState(false)
   useEffect(() => setSure(false), [tab])
@@ -79,7 +79,7 @@ export function Space({ profile, space, error, retry, onLogout, openShop }: { pr
                   <div className="tb">
                     <h2>{space.purchases.length ? 'Tes achats' : 'Aucun achat'}</h2>
                     <div className="scroll">{space.purchases.map(x => <div className="rw" key={x.id}><span>{frenchDay(x.at)} · {x.label}</span><b>{x.amount !== null ? x.amount.toLocaleString('fr-FR', { style: 'currency', currency: x.currency || 'EUR' }) : ''}</b></div>)}</div>
-                    <button type="button" className="btn g" onClick={openShop}>Ouvrir la boutique</button>
+                    {openShop && <button type="button" className="btn or" onClick={openShop}>Ouvrir la boutique</button>}
                   </div>
                 )}
         </div>

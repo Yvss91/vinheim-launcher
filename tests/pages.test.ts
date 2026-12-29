@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { AdmissionState, MapState, Profile, ProfileState } from '../src/shared/contracts'
-import { admissionSchema, BUNDLED_CONTENT, currentStep, endsIn, isMapInstalled, isPatch, levelVerdict, mapAllowed, parseBody, parsePatch, playerGate, playtime, reportInput, searchRules, spaceSchema, voiceInput, wlSteps } from '../src/shared/pages'
+import { admissionSchema, BUNDLED_CONTENT, currentStep, endsIn, isMapInstalled, isPatch, levelVerdict, mapAllowed, parseBody, parsePatch, PAY_LINK_MS, payPhase, payReplySchema, playerGate, playtime, reportInput, searchRules, shopSchema, spaceSchema, voiceInput, wlSteps } from '../src/shared/pages'
 
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 
@@ -112,5 +112,23 @@ describe('textes', () => {
     expect((await contentReader({ ...deps, http: down })()).rulesUpdated).toBe(BUNDLED_CONTENT.rulesUpdated)
     expect((await contentReader({ ...deps, http: (async () => Response.json(live)) as unknown as typeof fetch })()).rulesUpdated).toBe('2027-01-05')
     expect((await contentReader({ ...deps, http: down })()).rulesUpdated).toBe('2027-01-05')
+  })
+})
+
+describe('boutique', () => {
+  it('lien de paiement : seul un jeton du site passe', () => {
+    expect(payReplySchema.parse({ url: 'https://vinheim.fr/paiement/abcDEF2345', paid: 2 })).toEqual({ url: 'abcDEF2345', paid: 2 })
+    for (const url of ['https://vinheim.fr/paiement/../x', 'javascript:alert(1)', 'https://vinheim.fr/paiement/merci?x=/', '']) expect(payReplySchema.safeParse({ url, paid: 0 }).success).toBe(false)
+  })
+  it('achat arrive, en attente ou lien expire', () => {
+    expect(payPhase(1, 1, 0, 60_000)).toBe('wait')
+    expect(payPhase(1, 2, 0, 60_000)).toBe('done')
+    expect(payPhase(1, 1, 0, PAY_LINK_MS + 1)).toBe('expired')
+    expect(payPhase(1, 2, 0, PAY_LINK_MS + 1)).toBe('done')
+  })
+  it('reponse du site toleree, images https seulement', () => {
+    const shop = shopSchema.parse({ visible: true, amber: [{ id: '900000001', amount: 500, price: '4,99 €', image: 'http://x/y.png' }], subs: 'casse' })
+    expect(shop).toMatchObject({ visible: true, open: false, subs: [], sub: null, paid: 0 })
+    expect(shop.amber[0]?.image).toBeNull()
   })
 })

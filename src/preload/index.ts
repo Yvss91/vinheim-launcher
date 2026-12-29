@@ -28,6 +28,12 @@ const api: VinheimDesktopApi = {
   news: { list: () => ipcRenderer.invoke(IPC.newsList), events: () => ipcRenderer.invoke(IPC.newsEvents) },
   content: { get: () => ipcRenderer.invoke(IPC.contentGet) },
   space: { get: () => ipcRenderer.invoke(IPC.spaceGet) },
+  shop: {
+    get: () => ipcRenderer.invoke(IPC.shopGet),
+    buy: offerId => ipcRenderer.invoke(IPC.shopBuy, offerId),
+    stop: () => ipcRenderer.invoke(IPC.shopStop),
+    creator: code => ipcRenderer.invoke(IPC.shopCreator, code)
+  },
   whitelist: {
     state: () => ipcRenderer.invoke(IPC.wlState),
     save: (answers, submit) => ipcRenderer.invoke(IPC.wlSave, { answers, submit }),
