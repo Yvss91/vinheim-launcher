@@ -27,7 +27,7 @@ const HERO_VIDEO_URL = ((import.meta.env.VITE_HERO_VIDEO_URL as string | undefin
 const DEFAULT_PATCH_NOTES = [
   'Combat & armes : 1M, bouclier & lance',
   'Grands chariots et stands de métier',
-  'Optimisations & ambiance VinlandHiver'
+  'Optimisations & ambiance hivernale'
 ]
 
 const NAV: Array<{ id: PageId; label: string; icon: React.JSX.Element }> = [
@@ -386,7 +386,7 @@ export default function App(): React.JSX.Element {
               <i className="v9-sw" />
             </button>
 
-            <div className="v9-ver">v{__APP_VERSION__}</div>
+            <div className="v9-ver"><button type="button" onClick={() => open(links?.site)}>vinheim.fr</button><span>v{__APP_VERSION__}</span></div>
           </div>
         </aside>
 
@@ -401,8 +401,7 @@ export default function App(): React.JSX.Element {
               ) : server.online ? (
                 <>
                   <span className="ok">EN LIGNE</span>
-                  <span>· {server.players} / {server.maxPlayers || 64} ·</span>
-                  <span className="dim">VinlandHiver</span>
+                  <span>· {server.players} joueur{server.players > 1 ? 's' : ''}</span>
                 </>
               ) : (
                 <span className="off">HORS LIGNE</span>
