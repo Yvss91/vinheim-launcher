@@ -38,12 +38,24 @@ Décidés par `computeView` (`src/shared/status.ts`), affichés par `src/rendere
 **Boost FPS** (touche B, fenêtre prête) : baisse les réglages graphiques de nanos world dans `GameUserSettings.ini` avant le
 lancement, garde ceux du joueur dans `boost.json` et les remet quand il le coupe (`src/main/services/BoostService.ts`).
 
-Boutons secondaires : **Actualités** (le site, `DEFAULT_SITE_URL`), **Aide** (le Discord), **Vérifier les fichiers**
+Bouton secondaire : **Vérifier les fichiers**
 (sha256 de toute la carte, réparation automatique). Le pied de fenêtre montre l'état du serveur et la version de la carte.
 
 Statut du serveur (`queryStatus`, `src/shared/serverHealth.ts`) : à chaque ronde (toutes les 20 s), requête A2S renvoyée
 toutes les 0,7 s, requête sur `127.0.0.1` et flux du panel **en parallèle** ; « hors ligne » seulement après 3 rondes
 ratées d'affilée ou 90 s sans réponse. Chaque bascule est notée dans `logs/launcher.log`.
+
+## Pages internes
+
+Tout ce qui concerne le joueur se lit et se fait dans le launcher ; le site garde la présentation, la boutique et les panels.
+
+- **Actualités** et **Patch Notes** : panel > Actus et launcher. Une actu avec l’étiquette `Patch Notes` va dans la page Patch Notes ; son texte se découpe avec des lignes `Nouveau`, `Amélioré`, `Corrigé`, puis une ligne `- ...` par changement.
+- **Règlement** et **Lore** : `/api/public/contenu` du site, gardés sur le disque ; sans site, la copie livrée (`src/shared/textes.json`).
+- **Boutique** : offres, prix et images de la Vitrine du panel (`/api/launcher/shop`), relus toutes les minutes ; page masquée dans le panel = pas d’onglet. Le paiement s’ouvre dans le navigateur.
+- **Mon espace** : comptes à relier, candidature (QCM, test micro, dossier), suivi, puis personnage, clan, achats, compte. C’est le site qui vérifie tout.
+- **Aide** : ce qui bloque sur le PC, questions fréquentes, signalement au staff.
+
+Un joueur pas encore whitelisté voit **CANDIDATER** au lieu de JOUER, et la carte ne se télécharge qu’une fois son écrit validé. Une carte déjà installée se met toujours à jour. Logique : `src/shared/pages.ts` ; appels au site : `src/main/pages.ts` ; écrans : `src/renderer/src/pages/`.
 
 ## Développement
 

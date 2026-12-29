@@ -1,0 +1,563 @@
+{
+ "rulesUpdated": "2026-12-29",
+ "rules": [
+  {
+   "id": "bases",
+   "title": "Les bases du RP",
+   "rules": [
+    {
+     "title": "Rester dans son rôle",
+     "text": "En jeu, tu parles et tu agis comme ton personnage, du début à la fin de la scène.",
+     "example": "Le micro est obligatoire : Vinheim se joue à la voix."
+    },
+    {
+     "title": "Metagaming",
+     "text": "Ton personnage ne sait que ce qu’il a vu ou entendu en jeu.",
+     "example": "Un ami te dit sur Discord où se cache un bandit : tu n’en tiens pas compte."
+    },
+    {
+     "title": "Powergaming",
+     "text": "On n’impose jamais une action à quelqu’un sans lui laisser le choix.",
+     "example": "« Je te tranche la tête » sans laisser l’autre réagir : interdit."
+    },
+    {
+     "title": "Jouer la peur",
+     "text": "Face au danger, ton personnage tient à sa vie.",
+     "example": "Seul et sans arme devant trois guerriers : tu obéis, tu négocies ou tu cherches une vraie issue."
+    },
+    {
+     "title": "Jouer la douleur",
+     "text": "Une blessure se joue. On cherche un soigneur, on ne repart pas courir comme si de rien n’était."
+    },
+    {
+     "title": "Séparer RP et hors RP",
+     "text": "Ce que sait le joueur n’est pas ce que sait le personnage. Une dispute en jeu reste en jeu.",
+     "example": "Un bug en pleine scène se signale en privé, une fois la scène finie."
+    },
+    {
+     "title": "Finir ses scènes",
+     "text": "On ne se déconnecte pas pour fuir une scène, un combat ou une arrestation.",
+     "example": "Coupure de connexion : reviens dès que possible et reprends où tu en étais."
+    }
+   ]
+  },
+  {
+   "id": "personnage",
+   "title": "Ton personnage",
+   "rules": [
+    {
+     "title": "Un nom crédible",
+     "text": "Un prénom et un nom qui pourraient exister en l’an 1018. Pas de pseudo, pas de célébrité, pas de blague."
+    },
+    {
+     "title": "Un personnage original",
+     "text": "Aucun personnage tiré d’une œuvre existante, Vinland Saga compris."
+    },
+    {
+     "title": "Vivre en 1018",
+     "text": "Pas de téléphone, pas de références modernes. Ton personnage ne connaît que son époque."
+    },
+    {
+     "title": "Une histoire qui tient",
+     "text": "Ton personnage a des forces et des faiblesses. Il n’est ni un dieu, ni le meilleur partout."
+    },
+    {
+     "title": "Un compte par joueur",
+     "text": "Ton accès est personnel. Il ne se prête pas, ne se vend pas et ne s’échange pas."
+    }
+   ]
+  },
+  {
+   "id": "combat",
+   "title": "Combat et mort",
+   "rules": [
+    {
+     "title": "Une raison pour se battre",
+     "text": "Toute attaque a un motif RP et commence par une scène : une parole, une menace, un différend.",
+     "example": "Frapper quelqu’un parce que tu l’as croisé sur la route, c’est du freekill."
+    },
+    {
+     "title": "À terre",
+     "text": "À terre, tu ne te bats plus et tu ne donnes pas d’ordres. Tu joues ta blessure et tu attends d’être relevé, ou achevé."
+    },
+    {
+     "title": "Achever quelqu’un",
+     "text": "On n’achève pas par réflexe. Il faut une raison aussi forte que le geste."
+    },
+    {
+     "title": "Après la mort",
+     "text": "Ton personnage oublie la scène qui a mené à sa mort. Il ne se venge pas, ne revient pas sur les lieux et ne dénonce personne."
+    },
+    {
+     "title": "Accepter la défaite",
+     "text": "Perdre fait partie de l’histoire. On joue sa défaite, on ne la conteste pas en pleine scène."
+    },
+    {
+     "title": "Les duels",
+     "text": "Un duel s’accepte à deux. Personne d’autre ne s’en mêle, et les conditions fixées au départ sont respectées."
+    }
+   ]
+  },
+  {
+   "id": "pillage",
+   "title": "Pillage et vol",
+   "rules": [
+    {
+     "title": "Une scène d’abord",
+     "text": "Un pillage se joue : dialogue, menace, choix. La victime doit pouvoir répondre.",
+     "example": "Tuer, fouiller et repartir sans un mot : interdit."
+    },
+    {
+     "title": "Laisser une chance",
+     "text": "Celui qui obéit garde la vie. On ne tue pas quelqu’un qui a donné ce qu’on lui demandait."
+    },
+    {
+     "title": "Pas d’acharnement",
+     "text": "On ne vise pas le même joueur en boucle. Une fois la scène finie, laisse-le reprendre sa vie."
+    },
+    {
+     "title": "Les captifs",
+     "text": "Une captivité doit apporter du jeu aux deux côtés. Si le captif n’a plus rien à jouer, on y met fin."
+    },
+    {
+     "title": "Les nouveaux venus",
+     "text": "On n’attend pas les nouveaux à leur arrivée pour les dépouiller."
+    }
+   ]
+  },
+  {
+   "id": "clans",
+   "title": "Clans et territoires",
+   "rules": [
+    {
+     "title": "Une guerre a une cause",
+     "text": "On attaque un territoire pour une raison que l’on peut raconter, pas pour remplir une soirée."
+    },
+    {
+     "title": "Attaquer dans les règles",
+     "text": "Une attaque passe par la bannière de guerre. Contourner le système pour prendre une zone est interdit."
+    },
+    {
+     "title": "Les lois du territoire",
+     "text": "Il n’y a pas de loi unique sur l’île. Chaque territoire a les siennes : les enfreindre est permis, en subir les suites aussi."
+    },
+    {
+     "title": "L’arrestation",
+     "text": "Si la garde te tient et que tu n’as aucune chance de fuir, tu joues ton arrestation. La garde, elle, joue une vraie justice."
+    },
+    {
+     "title": "Trahir, oui. Saboter, non",
+     "text": "Une trahison se prépare et se joue. Vider le coffre de son clan puis partir sans scène, c’est du sabotage."
+    }
+   ]
+  },
+  {
+   "id": "respect",
+   "title": "Respect entre joueurs",
+   "rules": [
+    {
+     "title": "Aucune haine",
+     "text": "Racisme, sexisme, homophobie, harcèlement ou menaces réelles : interdits partout, même « en RP »."
+    },
+    {
+     "title": "Violences sexuelles",
+     "text": "Aucune scène, aucune allusion, aucune exception."
+    },
+    {
+     "title": "Scènes difficiles",
+     "text": "Torture ou mutilation : seulement si tous les joueurs présents sont d’accord. Chacun peut demander d’arrêter, sans se justifier."
+    },
+    {
+     "title": "Vie privée",
+     "text": "On ne partage jamais les informations personnelles d’un autre joueur."
+    },
+    {
+     "title": "Aider les nouveaux",
+     "text": "Un nouveau se trompe ? Aide-le ou guide-le vers le staff, une fois la scène finie."
+    },
+    {
+     "title": "Streamer",
+     "text": "Tu peux diffuser tes parties. Regarder le live d’un autre pour en tirer un avantage est interdit."
+    }
+   ]
+  },
+  {
+   "id": "jeu",
+   "title": "Triche, bugs et staff",
+   "rules": [
+    {
+     "title": "Triche",
+     "text": "Aucun logiciel, macro ou modification qui donne un avantage."
+    },
+    {
+     "title": "Bugs",
+     "text": "Un bug se signale. En profiter, même une fois, est interdit."
+    },
+    {
+     "title": "Argent réel",
+     "text": "On ne vend rien du jeu contre de l’argent réel. Seule la boutique officielle est autorisée."
+    },
+    {
+     "title": "Un problème avec un joueur",
+     "text": "Finis la scène, puis signale-le : page Aide du launcher ou ticket sur Discord. Une vidéo aide beaucoup."
+    },
+    {
+     "title": "Décision du staff",
+     "text": "En pleine scène, on applique la décision du staff. On en discute après, dans un ticket."
+    }
+   ]
+  },
+  {
+   "id": "sanctions",
+   "title": "Sanctions",
+   "rules": [
+    {
+     "title": "RP rompu",
+     "text": "Avertissement. Au-delà de trois, silence."
+    },
+    {
+     "title": "Metagaming",
+     "text": "Avertissement. Au-delà de trois, silence."
+    },
+    {
+     "title": "Powergaming",
+     "text": "Avertissement. Au-delà de trois, silence."
+    },
+    {
+     "title": "Insultes",
+     "text": "Silence de 1 h, plus long en cas de récidive."
+    },
+    {
+     "title": "Spam du chat",
+     "text": "Silence de 30 min, plus long en cas de récidive."
+    },
+    {
+     "title": "Freekill",
+     "text": "Bannissement de 1 jour, plus long en cas de récidive."
+    },
+    {
+     "title": "Exploitation de bug",
+     "text": "Bannissement de 3 jours, plus long en cas de récidive."
+    },
+    {
+     "title": "Triche",
+     "text": "Bannissement définitif."
+    },
+    {
+     "title": "Au cas par cas",
+     "text": "Le staff regarde le contexte. Une faute grave peut aller jusqu’au bannissement définitif."
+    }
+   ]
+  }
+ ],
+ "lore": [
+  {
+   "id": "an-1018",
+   "label": "An 1018",
+   "title": "L’île coupée en deux",
+   "view": "overview",
+   "lead": "Une grande île, deux terres que tout oppose. À l’est, l’hiver ne part jamais vraiment. À l’ouest, l’automne règne. Et chez ceux qui les habitent, une même faim : le pouvoir.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Les navires du Nord touchent toutes les côtes connues."
+    },
+    {
+     "t": "p",
+     "text": "Les alliances se nouent et se défont en une saison."
+    },
+    {
+     "t": "p",
+     "text": "Certains font la guerre pour s’enrichir. D’autres pour protéger les leurs, venger leurs morts, ou laisser un nom dans les sagas."
+    },
+    {
+     "t": "p",
+     "text": "Au milieu de la mer, il y a Vinheim."
+    },
+    {
+     "t": "p",
+     "text": "Certains sont nés ici et n’ont jamais vu d’autre horizon. D’autres débarquent chaque saison, chassés par la faim, la guerre ou l’ambition, avec ce qu’ils ont pu emporter."
+    },
+    {
+     "t": "q",
+     "text": "Ici, personne ne demande d’où l’on vient. On regarde ce que l’on fait."
+    }
+   ]
+  },
+  {
+   "id": "ouest",
+   "label": "La Terre de feu",
+   "title": "La Terre de feu",
+   "view": "west",
+   "lead": "Forêts rousses, plaines fertiles, rivières pleines de poissons. Qui tient l’Ouest tient le ventre de Vinheim.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Ici, on cultive, on élève, on brasse l’hydromel et on bâtit des villages prospères. Les récoltes nourrissent des armées, les forêts donnent le bois des navires, les marchés paient les expéditions vers les îles sans maître."
+    },
+    {
+     "t": "p",
+     "text": "Deux Cités se disputent ces terres. Frelsvík, le grand port, vit de la mer et du commerce : c’est là que débarquent les nouveaux venus, là que tout s’achète et tout se vend. Ravnholm, dans les terres, vit de ses champs, de ses forêts et de ses chevaux. Aucune ne pliera devant l’autre."
+    },
+    {
+     "t": "p",
+     "text": "Entre elles, la paix ne dure jamais. Une bataille pour un bastion, une trêve que personne ne croit solide, puis une autre bataille. Les Familles font tourner fermes, scieries et tavernes en sachant que leur hameau peut devenir l’enjeu de demain. Les Hordes, elles, prospèrent dans ce désordre : elles se vendent à la Cité qui paie le mieux, et pillent celle qui paie le moins."
+    },
+    {
+     "t": "p",
+     "text": "Et à l’est, on regarde leurs greniers avec envie. Tant que Frelsvík et Ravnholm se déchirent, c’est Skarvik qui choisira le prochain roi."
+    },
+    {
+     "t": "q",
+     "text": "À l’Ouest, la richesse est une force. Tant que ses deux Cités resteront ennemies, elle sera aussi sa plus grande faiblesse."
+    }
+   ]
+  },
+  {
+   "id": "est",
+   "label": "La Terre de glace",
+   "title": "La Terre de glace",
+   "view": "east",
+   "lead": "Des montagnes blanches toute l’année, des pins qui plient sous la neige, un vent qui gèle les barbes. Ici, la terre donne peu.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Pour survivre, il faut chasser, creuser la roche, tenir un feu toute la nuit et ne rien gaspiller. L’hiver a forgé des gens solidaires, parce que personne ne survit seul au froid. Et des gens durs, pour qui le respect se gagne par la force. On apprend aux enfants que chaque jour en vie est une victoire."
+    },
+    {
+     "t": "p",
+     "text": "Une seule Cité règne sur l’Est : Skarvik. Ses remparts gardent les réserves de l’hiver, ses gardes surveillent les cols, ses navires filent vers les îles sans maître quand la glace le permet. Être son Jarl n’est pas un honneur, c’est un fardeau : une mauvaise chasse, une mine effondrée, un bateau perdu, et la Cité a faim avant le printemps."
+    },
+    {
+     "t": "p",
+     "text": "Autour, les bastions tiennent les mines, les terrains de chasse et les passages de montagne. Les Hordes de l’Est sont les plus redoutées de l’île : les loups ne sont pas les seuls à rôder dans la neige."
+    },
+    {
+     "t": "p",
+     "text": "Car l’Est regarde vers l’Ouest. Vendre le fer et les fourrures au prix fort ? Prendre ce qu’on refuse de payer ? Ou garder ses guerriers à l’abri des murs ? L’Est n’a qu’un Jarl, et c’est sa force : à la Grande Assemblée, quand l’Ouest se déchire, c’est la voix de Skarvik qui pèse."
+    },
+    {
+     "t": "q",
+     "text": "À l’Est, l’hiver forge les guerriers. Reste à savoir ce qu’ils feront de leurs lames."
+    }
+   ]
+  },
+  {
+   "id": "lieux",
+   "label": "Les lieux",
+   "title": "Les lieux",
+   "view": "overview",
+   "lead": "L’Est a le fer. L’Ouest a le grain. Commerce ou pillage : chaque saison, il faut choisir.",
+   "blocks": [
+    {
+     "t": "h",
+     "text": "Frelsvík"
+    },
+    {
+     "t": "p",
+     "text": "Le grand port de l’Ouest. Tout s’y achète, tout s’y vend, et c’est sur ses quais que débarquent ceux qui arrivent par la mer."
+    },
+    {
+     "t": "h",
+     "text": "Ravnholm"
+    },
+    {
+     "t": "p",
+     "text": "Dans les terres de l’Ouest. Des champs, des forêts, des chevaux, et une haine très ancienne pour sa voisine Frelsvík."
+    },
+    {
+     "t": "h",
+     "text": "Skarvik"
+    },
+    {
+     "t": "p",
+     "text": "Seule maîtresse des terres glacées. Remparts, réserves d’hiver, cols gardés : le refuge de tout l’Est et le siège de son Jarl."
+    },
+    {
+     "t": "h",
+     "text": "Tingnes"
+    },
+    {
+     "t": "p",
+     "text": "Lieu de la Grande Assemblée. C’est ici qu’on porterait la couronne de Vinheim, si trois Jarls savaient s’entendre."
+    },
+    {
+     "t": "h",
+     "text": "Les bastions"
+    },
+    {
+     "t": "p",
+     "text": "Ils gardent les routes, les mines et les gués. Certains paient tribut à un Jarl, d’autres n’obéissent qu’à leur chef. Qui tient un bastion tient les ressources autour : aucun ne reste longtemps entre les mêmes mains."
+    },
+    {
+     "t": "h",
+     "text": "Les îles sans maître"
+    },
+    {
+     "t": "p",
+     "text": "Une quinzaine d’îles où personne ne vit encore. Des bois jamais coupés, des roches jamais creusées, des côtes où aucun Jarl ne fait la loi. Un bateau, du courage, et tu y plantes ta bannière."
+    }
+   ]
+  },
+  {
+   "id": "peuples",
+   "label": "Les peuples",
+   "title": "Les peuples",
+   "view": "west",
+   "lead": "Familles, Conseils et Hordes.",
+   "blocks": [
+    {
+     "t": "h",
+     "text": "Les Familles"
+    },
+    {
+     "t": "p",
+     "text": "Elles forgent, cultivent, abattent, brassent et soignent. Leurs hameaux deviendront peut-être un jour des Cités."
+    },
+    {
+     "t": "q",
+     "text": "Ce qu’on bâtit nous survit."
+    },
+    {
+     "t": "h",
+     "text": "Les Conseils"
+    },
+    {
+     "t": "p",
+     "text": "Au nom de leur Jarl, ils gardent les murs, rendent la justice et lèvent l’impôt. Aucun Jarl n’est éternel : quand l’un tombe ou perd la confiance du peuple, on en choisit un autre."
+    },
+    {
+     "t": "q",
+     "text": "La loi tient tant que les murs tiennent."
+    },
+    {
+     "t": "h",
+     "text": "Les Hordes"
+    },
+    {
+     "t": "p",
+     "text": "Hors la loi, elles pillent, rançonnent, vendent leurs lames au plus offrant et fabriquent ce que les Cités interdisent."
+    },
+    {
+     "t": "q",
+     "text": "Ce qui n’est pas gardé est à nous."
+    }
+   ]
+  },
+  {
+   "id": "trone",
+   "label": "Le trône vide",
+   "title": "Le siège vide",
+   "view": "tingnes",
+   "lead": "Au-dessus des trois Jarls, un siège attend : celui du Roi de Vinheim. Le dernier roi est mort sans héritier. Depuis, aucun Jarl n’a réuni assez de voix à la Grande Assemblée de Tingnes pour porter la couronne.",
+   "blocks": [
+    {
+     "t": "h",
+     "text": "Le Jarl de Frelsvík"
+    },
+    {
+     "t": "p",
+     "text": "Ne votera jamais pour Ravnholm."
+    },
+    {
+     "t": "h",
+     "text": "Le Jarl de Skarvik"
+    },
+    {
+     "t": "p",
+     "text": "Le sait. Et attend son heure."
+    },
+    {
+     "t": "h",
+     "text": "Le Jarl de Ravnholm"
+    },
+    {
+     "t": "p",
+     "text": "Ne votera jamais pour Frelsvík."
+    }
+   ]
+  },
+  {
+   "id": "lois",
+   "label": "Dieux et lois",
+   "title": "Les dieux et les lois",
+   "view": "east",
+   "lead": "Ce que l’on croit, et ce que l’on craint.",
+   "blocks": [
+    {
+     "t": "h",
+     "text": "Odin"
+    },
+    {
+     "t": "p",
+     "text": "Les Vikings de Vinheim prient Odin, dieu des guerriers et de la sagesse. C’est sous son regard que se jouent les vies, et surtout les morts."
+    },
+    {
+     "t": "h",
+     "text": "Le Valhalla"
+    },
+    {
+     "t": "p",
+     "text": "Ceux qui tombent les armes à la main, avec honneur, y sont emportés. On y festoie et on s’y bat jusqu’à la fin des temps. Mourir au combat n’est pas une fin : c’est parfois l’accomplissement d’une vie."
+    },
+    {
+     "t": "h",
+     "text": "Le Ragnarök"
+    },
+    {
+     "t": "p",
+     "text": "Les lâches, les traîtres et les parjures n’entrent jamais au Valhalla. Ils tombent dans le Ragnarök, l’enfer de ce monde : un abîme de feu et de glace d’où personne ne revient."
+    },
+    {
+     "t": "h",
+     "text": "Yule"
+    },
+    {
+     "t": "p",
+     "text": "Toute l’île se réunit autour des grands feux et des longues tables. On raconte les exploits des anciens, on prononce le nom des morts de l’année, on scelle des alliances. Pendant Yule, aucune lame ne doit être tirée. On le dit, du moins : les vieilles rancunes ne dorment jamais tout à fait."
+    }
+   ]
+  },
+  {
+   "id": "duel",
+   "label": "Duel à mort",
+   "title": "Duel à mort",
+   "view": "tingnes",
+   "lead": "Certaines querelles ne se règlent ni par l’argent ni par l’Assemblée. Alors l’un des deux prononce les mots que tout Viking connaît.",
+   "blocks": [
+    {
+     "t": "q",
+     "text": "Duel à mort."
+    },
+    {
+     "t": "p",
+     "text": "Ces mots ne se reprennent pas."
+    },
+    {
+     "t": "p",
+     "text": "Un cercle est tracé."
+    },
+    {
+     "t": "p",
+     "text": "Deux combattants y entrent."
+    },
+    {
+     "t": "p",
+     "text": "Un seul en sort."
+    },
+    {
+     "t": "p",
+     "text": "Le vaincu part pour le Valhalla s’il s’est battu avec honneur, et la querelle meurt avec lui."
+    },
+    {
+     "t": "p",
+     "text": "Trois Jarls. Une couronne sans tête. Des bastions qui changent de mains. Quinze îles qui n’attendent qu’un maître."
+    },
+    {
+     "t": "p",
+     "text": "Ici, aucun titre ne fait une légende. Seuls les actes, les sacrifices et les batailles laissent un nom dans les sagas."
+    }
+   ]
+  }
+ ]
+}

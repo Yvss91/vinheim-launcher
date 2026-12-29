@@ -59,5 +59,9 @@ export const linkPollSchema = z.object({ status: z.enum(['pending', 'expired', '
 export const meSchema = z.object({
   user: z.object({ name: text, avatar: z.string().regex(/^https:\/\/\S+$/).nullable().catch(null) }),
   whitelisted: z.boolean().catch(false),
+  whitelistEnabled: z.record(z.string(), z.boolean()).catch({}),
+  staffLevel: count,
+  steamId: z.string().nullable().catch(null),
+  application: z.object({ status: z.string() }).nullable().catch(null),
   character: z.object({ name: text, level: count, clanName: z.string().nullable().catch(null) }).nullable().catch(null)
 })

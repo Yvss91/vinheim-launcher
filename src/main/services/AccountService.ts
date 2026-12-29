@@ -1,4 +1,4 @@
-import type { Profile, ProfileState } from '../../shared/contracts'
+import type { Profile, ProfileState, SiteReply } from '../../shared/contracts'
 import { linkPollSchema, linkStartSchema, meSchema } from '../../shared/validation'
 
 // Bloc profil du grand launcher : le joueur lie son compte Discord une fois dans le navigateur (liaison du site,
@@ -42,7 +42,8 @@ export class AccountService {
 
   private async load(): Promise<ProfileState> {
     const token = await this.deps.store.read().catch(() => null)
-    if (!token) return (this.state = { status: 'none' })
+    // Sans jeton, on garde « site injoignable » d'une liaison ratee : le joueur n'est alors pas retenu
+    if (!token) return (this.state = this.state.status === 'none' ? this.state : { status: 'none' })
     try {
       const response = await this.call('/api/launcher/me', { headers: { Authorization: `Bearer ${token}` } })
       if (response.status === 401) {
@@ -51,14 +52,44 @@ export class AccountService {
       }
       if (!response.ok) throw new Error(`site ${response.status}`)
       const me = meSchema.parse(await response.json())
-      const profile: Profile = { name: me.user.name, avatar: me.user.avatar, whitelisted: me.whitelisted, character: me.character }
+      const profile: Profile = { name: me.user.name, avatar: me.user.avatar, whitelisted: me.whitelisted, whitelistOff: me.whitelistEnabled.main === false, staff: me.staffLevel > 0, steamLinked: Boolean(me.steamId), application: me.application?.status ?? null, character: me.character }
       this.fetchedAt = Date.now()
       return (this.state = { status: 'linked', profile })
     } catch (error) {
       // Site injoignable : on garde le dernier profil connu (sinon rien)
       this.deps.log?.(`Profil : ${error instanceof Error ? error.message : String(error)}`)
-      return this.state
+      return this.state.status === 'linked' ? this.state : (this.state = { status: 'none', offline: true })
     }
+  }
+
+  /** Appel au site avec le jeton du compte. Le jeton reste ici : la fenetre ne le voit jamais. */
+  async authed<T>(path: string, parse: (data: unknown) => T, init: RequestInit = {}): Promise<SiteReply<T>> {
+    const token = await this.deps.store.read().catch(() => null)
+    if (!token) return { ok: false, error: 'Connecte ton compte Discord.', status: 401 }
+    try {
+      const response = await this.call(path, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` } })
+      const data: unknown = await response.json().catch(() => null)
+      if (response.status === 401) {
+        await this.deps.store.write(null).catch(() => undefined)
+        this.state = { status: 'none' }
+        return { ok: false, error: 'Ta connexion a expiré : reconnecte ton compte Discord.', status: 401 }
+      }
+      if (!response.ok) {
+        const message = (data as { error?: unknown } | null)?.error
+        return { ok: false, error: typeof message === 'string' && message ? message : 'Le site ne répond pas, réessaie dans un instant.', status: response.status }
+      }
+      return { ok: true, data: parse(data) }
+    } catch (error) {
+      this.deps.log?.(`Site ${path} : ${error instanceof Error ? error.message : String(error)}`)
+      return { ok: false, error: 'Le site ne répond pas, réessaie dans un instant.', status: 0 }
+    }
+  }
+
+  /** Oublie le compte sur ce PC et revoque le jeton sur le site (sans bloquer si le site ne repond pas). */
+  async logout(): Promise<ProfileState> {
+    await this.authed('/api/launcher/logout', () => null, { method: 'POST' })
+    await this.deps.store.write(null).catch(() => undefined)
+    return (this.state = { status: 'none' })
   }
 
   /** Liaison : ouvre la page du site, attend la validation (2 s entre deux questions, 10 min au plus). */
@@ -89,6 +120,7 @@ export class AccountService {
       }
     } catch (error) {
       this.deps.log?.(`Liaison du compte : ${error instanceof Error ? error.message : String(error)}`)
+      if (this.state.status !== 'linked') this.state = { status: 'none', offline: true }
     }
     return this.state
   }
