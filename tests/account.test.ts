@@ -33,7 +33,7 @@ describe('profil du launcher', () => {
     const account = new AccountService({ panelUrl: 'https://site.test', store: memoryStore('abc.def'), openUrl: async () => undefined, fetch: site.http })
     const state = await account.current()
     expect(auth).toBe('Bearer abc.def')
-    expect(state).toEqual({ status: 'linked', profile: { name: 'Yassi', avatar: 'https://cdn.discordapp.com/a.png', whitelisted: true, character: { name: 'Ragnar', level: 14, clanName: 'Loups' } } })
+    expect(state).toEqual({ status: 'linked', profile: { name: 'Yassi', avatar: 'https://cdn.discordapp.com/a.png', whitelisted: true, whitelistOff: false, staff: false, steamLinked: false, application: null, character: { name: 'Ragnar', level: 14, clanName: 'Loups' } } })
     // relu au plus une fois par minute
     await account.current()
     expect(site.calls.length).toBe(1)
@@ -83,5 +83,40 @@ describe('profil du launcher', () => {
     const account = new AccountService({ panelUrl: 'https://site.test', store: memoryStore(), openUrl: async () => undefined, fetch: site.http, pollMs: 1 })
     await account.link()
     expect(await account.pendingLink()).toEqual({ status: 'none' })
+  })
+
+  it('site injoignable au premier demarrage : le dit, pour ne pas retenir le joueur', async () => {
+    const down = (async () => { throw new Error('coupe') }) as unknown as typeof fetch
+    const linked = new AccountService({ panelUrl: 'https://site.test', store: memoryStore('abc.def'), openUrl: async () => undefined, fetch: down })
+    expect(await linked.current()).toEqual({ status: 'none', offline: true })
+    const fresh = new AccountService({ panelUrl: 'https://site.test', store: memoryStore(), openUrl: async () => undefined, fetch: down })
+    await fresh.link(); await fresh.pendingLink()
+    expect(await fresh.current()).toEqual({ status: 'none', offline: true })
+  })
+
+  it('appel du site avec le compte : jeton envoye, erreur du site rendue telle quelle, 401 = jeton oublie', async () => {
+    const store = memoryStore('abc.def')
+    let auth = ''
+    const site = fakeSite({
+      '/ok': init => { auth = new Headers(init?.headers).get('authorization') ?? ''; return json({ n: 3 }) },
+      '/refus': () => json({ error: 'Réussis d’abord le QCM.' }, 400),
+      '/perime': () => json({ error: 'Jeton invalide' }, 401)
+    })
+    const account = new AccountService({ panelUrl: 'https://site.test', store, openUrl: async () => undefined, fetch: site.http })
+    expect(await account.authed('/ok', d => (d as { n: number }).n)).toEqual({ ok: true, data: 3 })
+    expect(auth).toBe('Bearer abc.def')
+    expect(await account.authed('/refus', d => d)).toEqual({ ok: false, error: 'Réussis d’abord le QCM.', status: 400 })
+    expect(store.token).toBe('abc.def')
+    expect(await account.authed('/perime', d => d)).toMatchObject({ ok: false, status: 401 })
+    expect(store.token).toBeNull()
+    expect(await account.authed('/ok', d => d)).toMatchObject({ ok: false, status: 401 })
+    expect(site.calls.length).toBe(3)
+  })
+
+  it('deconnexion : jeton oublie meme si le site ne repond pas', async () => {
+    const store = memoryStore('abc.def')
+    const account = new AccountService({ panelUrl: 'https://site.test', store, openUrl: async () => undefined, fetch: (async () => { throw new Error('coupe') }) as unknown as typeof fetch })
+    expect(await account.logout()).toEqual({ status: 'none' })
+    expect(store.token).toBeNull()
   })
 })

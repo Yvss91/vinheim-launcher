@@ -24,8 +24,18 @@ const api: VinheimDesktopApi = {
     }
   },
   steam: { open: () => ipcRenderer.invoke(IPC.steamOpen), running: () => ipcRenderer.invoke(IPC.steamRunning) },
-  profile: { state: () => ipcRenderer.invoke(IPC.profileState), link: () => ipcRenderer.invoke(IPC.profileLink) },
-  news: { list: () => ipcRenderer.invoke(IPC.newsList) },
+  profile: { state: () => ipcRenderer.invoke(IPC.profileState), link: () => ipcRenderer.invoke(IPC.profileLink), logout: () => ipcRenderer.invoke(IPC.profileLogout) },
+  news: { list: () => ipcRenderer.invoke(IPC.newsList), events: () => ipcRenderer.invoke(IPC.newsEvents) },
+  content: { get: () => ipcRenderer.invoke(IPC.contentGet) },
+  space: { get: () => ipcRenderer.invoke(IPC.spaceGet) },
+  whitelist: {
+    state: () => ipcRenderer.invoke(IPC.wlState),
+    save: (answers, submit) => ipcRenderer.invoke(IPC.wlSave, { answers, submit }),
+    quiz: action => ipcRenderer.invoke(IPC.wlQuiz, action),
+    voice: take => ipcRenderer.invoke(IPC.wlVoice, take),
+    steam: () => ipcRenderer.invoke(IPC.steamLink)
+  },
+  report: { send: (text, category) => ipcRenderer.invoke(IPC.reportSend, { text, category }) },
   nanos: { state: () => ipcRenderer.invoke(IPC.nanosState), openBranch: () => ipcRenderer.invoke(IPC.nanosOpenBranch), forceUpdate: () => ipcRenderer.invoke(IPC.nanosForceUpdate) },
   map: {
     state: () => ipcRenderer.invoke(IPC.mapState),

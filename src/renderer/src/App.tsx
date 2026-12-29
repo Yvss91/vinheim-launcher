@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { GameDetection, MapState, NanosState, NewsItem, ProfileState, ServerStatus, UpdateState } from '../../shared/contracts'
+import type { AdmissionState, GameDetection, MapState, NanosState, NewsEvent, NewsItem, PlayerSpace, ProfileState, ServerStatus, SiteContent, UpdateState } from '../../shared/contracts'
+import { BUNDLED_CONTENT, currentStep, isMapInstalled, isPatch, parsePatch, playerGate, wlSteps } from '../../shared/pages'
 import { computeView, launcherUpdateView, mapLine } from '../../shared/status'
 import logo from './assets/vinheim-logo-officiel.png'
 import heroBg from './assets/hero-bastion-hiver.jpg'
 import heroVideo from './assets/hero-bastion-loop.webm'
 import fallbackNewsBg from './assets/news-chariots.jpg'
+import Help, { type HealthRow } from './pages/Help'
+import News from './pages/News'
+import { Lore, Patch, Rules } from './pages/Reading'
+import { Space, Tracking } from './pages/Space'
+import { PageTitle, type PageId } from './pages/ui'
+import { Apply, Closed, Connect } from './pages/Whitelist'
 
 // Launcher Vinheim v9 (1120 x 640 Electron transparent) :
 // - Haut sculpte (crete a epaules + double losange + coins graves + decroche haut-droite) et contour rouge vin en
@@ -22,6 +29,16 @@ const DEFAULT_PATCH_NOTES = [
   'Optimisations & ambiance VinlandHiver'
 ]
 
+const NAV: Array<{ id: PageId; label: string; icon: React.JSX.Element }> = [
+  { id: 'home', label: 'Accueil', icon: <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z" /></svg> },
+  { id: 'news', label: 'Actualités', icon: <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h8M8 17h5" /></svg> },
+  { id: 'patch', label: 'Patch Notes', icon: <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h6M9 15h6" /></svg> },
+  { id: 'rules', label: 'Règlement', icon: <svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2zM9 8h6M9 12h6" /></svg> },
+  { id: 'lore', label: 'Lore', icon: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><polygon points="16,8 14,14 8,16 10,10" /></svg> },
+  { id: 'me', label: 'Mon espace', icon: <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1.4-3.8 4.4-5.5 7.5-5.5s6.1 1.7 7.5 5.5" /></svg> },
+  { id: 'help', label: 'Aide', icon: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2.9-1.2 1.8M12 17.2h.01" /></svg> }
+]
+
 export default function App(): React.JSX.Element {
   const [map, setMap] = useState<MapState>({ status: 'checking' })
   const [game, setGame] = useState<GameDetection | null>(null)
@@ -32,16 +49,27 @@ export default function App(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [boost, setBoost] = useState<boolean | null>(null)
   const [update, setUpdate] = useState<UpdateState | null>(null)
-  const [profile, setProfile] = useState<ProfileState>({ status: 'none' })
+  const [profile, setProfile] = useState<ProfileState>({ status: 'none', offline: true })
   const [news, setNews] = useState<NewsItem[]>([])
   const [newsIndex, setNewsIndex] = useState(0)
   const [nanos, setNanos] = useState<NanosState | null>(null)
+  const [page, setPage] = useState<PageId>('home')
+  const [article, setArticle] = useState<string | null>(null)
+  const [events, setEvents] = useState<NewsEvent[]>([])
+  const [content, setContent] = useState<SiteContent>(BUNDLED_CONTENT)
+  const [wl, setWl] = useState<AdmissionState | null>(null)
+  const [space, setSpace] = useState<PlayerSpace | null>(null)
+  const [siteError, setSiteError] = useState('')
+  const [draft, setDraft] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
   const refreshGame = useCallback(async () => setGame(await api.game.detect()), [])
   const refreshSteam = useCallback(async () => setSteamRunning(await api.steam.running()), [])
   const refreshServer = useCallback(async () => setServer(await api.server.status()), [])
   const refreshProfile = useCallback(async () => setProfile(await api.profile.state()), [])
-  const refreshNews = useCallback(async () => setNews(await api.news.list().catch(() => [])), [])
+  const refreshNews = useCallback(async () => {
+    setNews(await api.news.list().catch(() => []))
+    setEvents(await api.news.events().catch(() => []))
+  }, [])
   const refreshNanos = useCallback(async () => setNanos(await api.nanos.state()), [])
 
   useEffect(() => {
@@ -51,6 +79,7 @@ export default function App(): React.JSX.Element {
     void api.map.state().then(setMap)
     void api.boost.state().then(setBoost)
     void refreshGame(); void refreshSteam(); void refreshServer(); void refreshProfile(); void refreshNews(); void refreshNanos()
+    void api.content.get().then(setContent).catch(() => undefined)
     void api.links.community().then(setLinks).catch(() => setLinks(null))
     const steamTimer = setInterval(() => void refreshSteam(), 5_000)
     const serverTimer = setInterval(() => void refreshServer(), 20_000)
@@ -74,6 +103,28 @@ export default function App(): React.JSX.Element {
     const timer = setInterval(() => void refreshProfile(), 2_000)
     return () => clearInterval(timer)
   }, [profile.status, refreshProfile])
+  // Acces du joueur : candidature a faire, en lecture, oral, ou jeu ouvert (shared/pages.ts)
+  const gate = playerGate(profile, isMapInstalled(map))
+  const linked = profile.status === 'linked'
+  const loadWl = useCallback(async () => {
+    const reply = await api.whitelist.state()
+    if (reply.ok) { setWl(reply.data); setSiteError('') } else setSiteError(reply.error)
+    if (!reply.ok && reply.status === 401) void refreshProfile()
+  }, [refreshProfile])
+  const loadSpace = useCallback(async () => {
+    const reply = await api.space.get()
+    if (reply.ok) { setSpace(reply.data); setSiteError('') } else setSiteError(reply.error)
+  }, [])
+  useEffect(() => {
+    if (!linked) { setWl(null); setSpace(null); return }
+    if (gate !== 'open') void loadWl()
+    if (page === 'me' || gate === 'oral') void loadSpace()
+  }, [linked, gate, page, loadWl, loadSpace])
+  // Le site a change d'avis (dossier envoye, accepte...) : le profil suit
+  useEffect(() => { if (wl && (wl.gate === 'whitelisted' || wl.gate === 'status')) void refreshProfile() }, [wl, refreshProfile])
+  const goTo = (id: PageId): void => { setArticle(null); setSiteError(''); setPage(id) }
+  const readNews = (item: NewsItem): void => { setPage(isPatch(item) ? 'patch' : 'news'); setArticle(news.some(n => n.id === item.id) ? item.id : null) }
+  const logout = (): void => { void api.profile.logout().then(state => { setProfile(state); setPage('home') }) }
   const linkAccount = (): void => { void api.profile.link().then(setProfile) }
 
   const view = useMemo(() => computeView({ game, map, steamRunning, server, nanos }), [game, map, steamRunning, server, nanos])
@@ -84,6 +135,7 @@ export default function App(): React.JSX.Element {
     if (busy) return
     if (upd?.phase === 'ready') { setBusy(true); await api.update.install(); return }
     if (upd) return
+    if (gate !== 'open') { goTo('me'); return }
     setBusy(true)
     try {
       if (view.phase === 'ready') {
@@ -106,6 +158,8 @@ export default function App(): React.JSX.Element {
     ? 'METTRE À JOUR'
     : upd
       ? 'MISE À JOUR…'
+      : gate !== 'open'
+        ? (gate === 'login' || gate === 'apply' ? 'CANDIDATER' : 'MON DOSSIER')
       : forceNanos
         ? 'FORCER LA MAJ'
         : view.phase === 'problem'
@@ -115,7 +169,7 @@ export default function App(): React.JSX.Element {
             : view.phase === 'checking'
               ? 'VÉRIFICATION…'
               : 'JOUER'
-  const mainDisabled = upd ? busy || upd.phase !== 'ready' : busy || (view.phase === 'update' && !forceNanos) || view.phase === 'checking'
+  const mainDisabled = upd ? busy || upd.phase !== 'ready' : gate !== 'open' ? false : busy || (view.phase === 'update' && !forceNanos) || view.phase === 'checking'
   const open = (url: string | undefined): void => { if (url) void api.links.open(url) }
   const canVerify = !upd && (map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt'))
   const verify = (): void => { if (canVerify) void api.map.verify() }
@@ -127,12 +181,12 @@ export default function App(): React.JSX.Element {
     void api.boost.set(!boost).then(() => setBoost(!boost)).finally(() => setBusy(false))
   }
 
-  // Raccourcis : Entree = bouton principal, V = verifier les fichiers
-  const keys = useRef({ main: onMain, verify, mainDisabled })
-  keys.current = { main: onMain, verify, mainDisabled }
+  // Raccourcis de l'Accueil : Entree = bouton principal, V = verifier les fichiers
+  const keys = useRef({ main: onMain, verify, mainDisabled, page })
+  keys.current = { main: onMain, verify, mainDisabled, page }
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+      if (keys.current.page !== 'home' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
       if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) { if (!keys.current.mainDisabled) void keys.current.main() }
       else if (event.key === 'v' || event.key === 'V') keys.current.verify()
     }
@@ -158,6 +212,14 @@ export default function App(): React.JSX.Element {
     statusDetail = upd.sub
     progressPercent = 100
     progressLabel = '100 %'
+  } else if (gate !== 'open' && !(gate === 'oral' && view.phase === 'update')) {
+    // Pas encore whiteliste : la barre suit la candidature, pas la carte
+    const steps = wl ? wlSteps(wl) : []
+    const at = wl ? currentStep(wl) : 0
+    statusLead = gate === 'oral' ? 'Ton écrit est validé' : gate === 'wait' ? 'Dossier envoyé' : 'Ta candidature'
+    statusDetail = gate === 'oral' ? 'Reste l’oral' : gate === 'wait' ? 'La douane le lit' : steps[at] ? `Étape suivante : ${steps[at].label}` : 'Connecte tes comptes'
+    progressPercent = gate === 'oral' ? 80 : gate === 'wait' ? 60 : steps.length ? Math.round((at / steps.length) * 100) : 0
+    progressLabel = (gate === 'apply' || gate === 'login') && steps.length ? `${at} / ${steps.length}` : ''
   } else if (view.phase === 'update') {
     statusLead = view.line
     statusDetail = view.detail
@@ -179,12 +241,44 @@ export default function App(): React.JSX.Element {
   }
 
   const serverOnline = Boolean(server?.online)
-  const isDownloadingPauseable = !upd && view.phase === 'update' && view.canPause
-  const isPlayReady = !upd && view.phase === 'ready'
+  const isDownloadingPauseable = !upd && (gate === 'open' || gate === 'oral') && view.phase === 'update' && view.canPause
+  const isPlayReady = !upd && (gate !== 'open' || view.phase === 'ready')
+  // Barre des pages internes : le detail seulement quand quelque chose avance
+  const showDetail = !isProblem && (gate !== 'open' || !isPlayReady)
 
-  const items = news.length > 0 ? news.slice(0, 4) : FALLBACK_NEWS
+  const headlines = news.filter(n => !isPatch(n))
+  const lastPatch = news.filter(isPatch).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))[0]
+  const patchLines = lastPatch ? parsePatch(lastPatch.body || lastPatch.excerpt || '').flatMap(g => g.items).slice(0, 3) : DEFAULT_PATCH_NOTES
+  const items = headlines.length > 0 ? headlines.slice(0, 4) : FALLBACK_NEWS
   const activeNewsIndex = newsIndex % items.length
   const activeNews: NewsItem = items[activeNewsIndex] ?? FALLBACK_NEWS[0]!
+
+  // Page Aide : ce qui va et ce qui bloque, avec le bouton qui repare
+  const mapOk = map.status === 'ready' || map.status === 'checking'
+  const nanosOk = game?.installed !== false && !(view.phase === 'problem' && view.code === 'branch') && !(nanos && nanos.status !== 'ok' && view.phase === 'update' && map.status === 'ready')
+  const health: HealthRow[] = [
+    { name: 'Steam', ok: steamRunning !== false, line: steamRunning === false ? 'Fermé' : 'Ouvert', action: steamRunning === false ? { label: 'Ouvrir Steam', run: () => void api.steam.open().then(refreshSteam) } : undefined },
+    { name: 'nanos world', ok: nanosOk, line: game?.installed === false ? 'Pas installé' : nanosOk ? 'À jour' : view.phase === 'problem' ? view.title : 'Mise à jour en cours', action: game?.installed === false ? { label: 'Installer', run: () => void api.game.install() } : undefined },
+    { name: 'Carte de Vinheim', ok: mapOk || gate !== 'open', line: gate === 'login' || gate === 'apply' || gate === 'wait' ? 'Se télécharge après ton écrit' : map.status === 'ready' ? mapVer || 'Vérifiée' : map.status === 'checking' ? 'Vérification…' : view.phase === 'update' ? view.line : view.phase === 'problem' ? view.title : 'À télécharger', action: canVerify ? { label: 'Revérifier', run: verify } : map.status === 'error' ? { label: 'Réessayer', run: () => void api.map.download() } : undefined },
+    { name: 'Serveur', ok: !server || server.online, line: !server ? 'Connexion…' : server.online ? `En ligne${server.latency ? `, ${server.latency} ms` : ''}` : 'Hors ligne' },
+    { name: 'Compte', ok: linked && profile.profile.steamLinked, line: linked ? (profile.profile.steamLinked ? 'Discord et Steam reliés' : 'Steam à relier') : 'Discord à relier', action: linked && profile.profile.steamLinked ? undefined : { label: 'Relier', run: () => goTo('me') } },
+    { name: 'Launcher', ok: true, line: `v${__APP_VERSION__}${upd ? ', mise à jour en cours' : ', à jour'}` }
+  ]
+
+  function renderMe(): React.JSX.Element {
+    if (profile.status !== 'linked') return <><PageTitle>{gate === 'open' ? 'Mon espace' : 'Rejoindre Vinheim'}</PageTitle><Connect profile={profile} wl={null} invite={links?.discord ?? ''} onLink={linkAccount} openUrl={open} reload={refreshProfile} /></>
+    if (gate === 'open') return <Space profile={profile.profile} space={space} error={siteError} retry={() => void loadSpace()} onLogout={logout} openShop={() => open(links ? `${links.site}/compte` : undefined)} />
+    if (gate === 'wait' || gate === 'oral') return <Tracking status={profile.profile.application ?? ''} space={space} wl={wl} openUrl={open} />
+    return (
+      <>
+        <PageTitle>Rejoindre Vinheim</PageTitle>
+        {!wl ? <div className="pg empty">{siteError ? <><p>{siteError}</p><button type="button" className="btn g" onClick={() => void loadWl()}>Réessayer</button></> : <p>Chargement…</p>}</div>
+          : wl.gate === 'connect' ? <Connect profile={profile} wl={wl} invite={wl.invite || links?.discord || ''} onLink={linkAccount} openUrl={open} reload={loadWl} />
+            : wl.gate === 'closed' ? <Closed wl={wl} openUrl={open} />
+              : <Apply wl={wl} reload={loadWl} onSaved={setDraft} />}
+      </>
+    )
+  }
 
   return (
     <div className="v9-root">
@@ -200,34 +294,13 @@ export default function App(): React.JSX.Element {
           </div>
 
           <nav className="v9-nav" aria-label="Navigation principale">
-            <button type="button" className="active">
-              <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z" /></svg>
-              <span>Accueil</span>
-            </button>
-            <button type="button" onClick={() => open(links ? `${links.site}/actualites` : undefined)} disabled={!links}>
-              <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h8M8 17h5" /></svg>
-              <span>Actualités</span>
-            </button>
-            <button type="button" onClick={() => open(links?.discord)} disabled={!links}>
-              <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h6M9 15h6" /></svg>
-              <span>Patch Notes</span>
-            </button>
-            <button type="button" onClick={() => open(links?.discord)} disabled={!links}>
-              <svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2zM9 8h6M9 12h6" /></svg>
-              <span>Règlement</span>
-            </button>
-            <button type="button" onClick={() => open(links ? `${links.site}/lore` : undefined)} disabled={!links}>
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><polygon points="16,8 14,14 8,16 10,10" /></svg>
-              <span>Lore</span>
-            </button>
-            <button type="button" onClick={() => open(links ? `${links.site}/compte` : undefined)} disabled={!links}>
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1.4-3.8 4.4-5.5 7.5-5.5s6.1 1.7 7.5 5.5" /></svg>
-              <span>Mon espace</span>
-            </button>
-            <button type="button" onClick={() => open(links?.help)} disabled={!links}>
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2.9-1.2 1.8M12 17.2h.01" /></svg>
-              <span>Aide</span>
-            </button>
+            {NAV.map(item => (
+              <button key={item.id} type="button" className={page === item.id ? 'active' : undefined} aria-current={page === item.id ? 'page' : undefined} onClick={() => goTo(item.id)}>
+                {item.icon}
+                <span>{item.label}</span>
+                {item.id === 'me' && (gate === 'apply' || gate === 'oral') && <i className="dotn" role="img" aria-label="À faire" />}
+              </button>
+            ))}
           </nav>
 
           <div className="v9-side-orn" aria-hidden="true" />
@@ -277,7 +350,7 @@ export default function App(): React.JSX.Element {
         </aside>
 
         {/* Zone principale droite */}
-        <main className="v9-main">
+        <main className={page === 'home' ? 'v9-main' : 'v9-main in'}>
           {/* Barre haute dans le decroche droit */}
           <header className="v9-top">
             <div className={serverOnline ? 'v9-srv on' : 'v9-srv'}>
@@ -305,6 +378,24 @@ export default function App(): React.JSX.Element {
             </div>
           </header>
 
+          {page !== 'home' ? (
+            <>
+              {page === 'news' ? <News news={news} events={events} openId={article} onOpen={setArticle} onPatch={() => goTo('patch')} openUrl={open} />
+                : page === 'patch' ? <Patch news={news} fallback={DEFAULT_PATCH_NOTES} />
+                  : page === 'rules' ? <Rules content={content} />
+                    : page === 'lore' ? <Lore content={content} />
+                      : page === 'help' ? <Help rows={health} linked={linked} onDiscord={() => open(links?.help || links?.discord)} />
+                        : renderMe()}
+              {/* Barre basse des pages : meme etat et meme bouton que l'Accueil */}
+              <footer className="dock" aria-live="polite">
+                <span className={isProblem ? 's is-err' : 's'}><b>{statusLead}</b>{page === 'me' && gate === 'apply' && draft !== 'idle' ? ` · ${draft === 'saving' ? 'Enregistrement…' : draft === 'saved' ? 'Enregistrée' : 'Pas enregistrée, vérifie ta connexion'}` : showDetail && statusDetail ? ` · ${statusDetail}` : ''}</span>
+                <div className="v9-bar"><i className={isProblem ? 'is-err' : undefined} style={{ width: `${Math.max(0, Math.min(100, progressPercent))}%` }} /></div>
+                {showDetail && progressLabel && <span className="s">{progressLabel}</span>}
+                {gate === 'login' || gate === 'apply' ? <span className="s">La carte arrive après ton écrit</span> : (gate === 'open' || page !== 'me' || upd) && <button type="button" className={mainDisabled ? 'p off' : 'p'} disabled={mainDisabled} onClick={() => void onMain()}>{isPlayReady && gate === 'open' && <svg viewBox="0 0 16 16"><polygon points="3,1.5 14,8 3,14.5" /></svg>}{mainLabel}</button>}
+              </footer>
+            </>
+          ) : (
+            <>
           {/* Grande scene : video HD HTML5 native muette en boucle (non-interactive) + image de secours */}
           <section className="v9-stage" aria-hidden="true">
             <div className="v9-stage-bg" style={{ backgroundImage: `url(${heroBg})` }} />
@@ -330,7 +421,7 @@ export default function App(): React.JSX.Element {
               disabled={mainDisabled}
               onClick={() => void onMain()}
             >
-              {isPlayReady && <svg viewBox="0 0 16 16"><polygon points="3,1.5 14,8 3,14.5" /></svg>}
+              {isPlayReady && gate === 'open' && <svg viewBox="0 0 16 16"><polygon points="3,1.5 14,8 3,14.5" /></svg>}
               <span>{mainLabel}</span>
             </button>
 
@@ -374,7 +465,7 @@ export default function App(): React.JSX.Element {
               <div
                 className="v9-news-thumb"
                 style={{ backgroundImage: `url(${activeNews.imageUrl || fallbackNewsBg})` }}
-                onClick={() => open(activeNews.url || (links ? `${links.site}/actualites` : undefined))}
+                onClick={() => readNews(activeNews)}
               />
               <div className="v9-news-body">
                 <div className="v9-news-top">
@@ -386,8 +477,7 @@ export default function App(): React.JSX.Element {
                   <button
                     type="button"
                     className="v9-more"
-                    onClick={() => open(activeNews.url || (links ? `${links.site}/actualites` : undefined))}
-                    disabled={!links && !activeNews.url}
+                    onClick={() => readNews(activeNews)}
                   >
                     En savoir plus →
                   </button>
@@ -410,17 +500,18 @@ export default function App(): React.JSX.Element {
             <button
               type="button"
               className="v9-patch"
-              onClick={() => open(links?.discord)}
-              disabled={!links}
+              onClick={() => goTo('patch')}
             >
-              <h3>Dernier patch <span>· v{__APP_VERSION__}</span></h3>
+              <h3>Dernier patch {!lastPatch && <span>· v{__APP_VERSION__}</span>}</h3>
               <ul>
-                {DEFAULT_PATCH_NOTES.map(line => (
+                {patchLines.map(line => (
                   <li key={line}>{line}</li>
                 ))}
               </ul>
             </button>
           </section>
+            </>
+          )}
         </main>
       </div>
 

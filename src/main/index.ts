@@ -1,14 +1,16 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, safeStorage, session, shell } from 'electron'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type NanosState, type NewsItem, type ProfileState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
+import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type NanosState, type NewsEvent, type NewsItem, type ProfileState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
+import { isMapInstalled, mapAllowed } from '../shared/pages'
 import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
 import { AccountService } from './services/AccountService'
 import { BoostService, type BoostResult } from './services/BoostService'
 import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
 import { LauncherUpdateService } from './services/LauncherUpdateService'
+import { registerPages } from './pages'
 import { MapService } from './services/MapService'
 import { NanosBranchService } from './services/NanosBranchService'
 import { Logger } from './services/Logger'
@@ -19,7 +21,7 @@ import { buildServer, devPorts, SettingsService } from './services/SettingsServi
 
 // Mini launcher Vinheim : une petite fenetre qui met la carte a jour (Cloudflare R2), verifie que tout est pret
 // (nanos world, Steam, serveur) et lance le jeu connecte au serveur. Grande fenetre : profil (compte lie une fois) et
-// actualites du site a droite, pas de pages.
+// actualites du site a droite. Les pages internes (actualites, reglement, lore, whitelist, mon espace) sont dans pages.ts.
 
 const logger = new Logger()
 const settings = new SettingsService()
@@ -80,7 +82,7 @@ const PREVIEW_NANOS: Record<string, NanosState> = {
 const PREVIEW_NANOS_OK: NanosState = { status: 'ok', steamOpen: true, percent: null, stalled: false, written: false }
 const PREVIEW_GAME: GameDetection = { steamFound: true, installed: true, appId: '2189700', appName: 'nanos world Playtest' }
 const PREVIEW_SERVER: ServerStatus = { online: true, players: 12, maxPlayers: 64, latency: 28 }
-const PREVIEW_PROFILE: ProfileState = { status: 'linked', profile: { name: 'Bjorn', avatar: null, whitelisted: true, character: { name: 'Bjorn Ironside', level: 14, clanName: 'Clan Hrafn' } } }
+const PREVIEW_PROFILE: ProfileState = { status: 'linked', profile: { name: 'Bjorn', avatar: null, whitelisted: true, whitelistOff: false, staff: false, steamLinked: true, application: 'accepted', character: { name: 'Bjorn Ironside', level: 14, clanName: 'Clan Hrafn' } } }
 const PREVIEW_NEWS: NewsItem[] = [
   { id: 'p1', title: 'Port de Kattegat', publishedAt: '2026-12-18T12:00:00Z', url: 'https://vinheim.fr/actualites', tag: 'Mise à jour' },
   { id: 'p2', title: 'Siège & Clans', publishedAt: '2026-12-14T12:00:00Z', url: 'https://vinheim.fr/actualites', tag: 'Événement' },
@@ -188,19 +190,29 @@ const siteUrl = (process.env.VINHEIM_SITE_URL || DEFAULT_SITE_URL).replace(/\/$/
 // Liens ouvrables : Discord, le panel, et le site (bouton Actualites), meme s'il change de domaine un jour
 const allowedLink = (url: string): boolean => isAllowedExternalUrl(url, community.panelUrl) || isAllowedExternalUrl(url, siteUrl)
 
-// Bandeau Actualites : epinglees d'abord (ordre du site), 4 au plus ; sans lien propre, la page des actualites
+// Actualites : epinglees d'abord (ordre du site), avec le texte complet lu dans le launcher
 async function newsList(): Promise<NewsItem[]> {
   if (preview) return PREVIEW_NEWS
   const feed = await community.feed()
-  return (feed.data?.news ?? []).slice(0, 4).map(n => ({
+  return (feed.data?.news ?? []).map(n => ({
     id: n.id,
     title: n.title,
     publishedAt: n.publishedAt,
-    url: n.url && allowedLink(n.url) ? n.url : `${siteUrl}/actualites`,
+    url: n.url && allowedLink(n.url) ? n.url : '',
     tag: n.tag || undefined,
     imageUrl: n.imageUrl && /^https?:\/\//i.test(n.imageUrl) ? n.imageUrl : undefined,
-    excerpt: n.excerpt || undefined
+    excerpt: n.excerpt || undefined,
+    body: n.body || undefined
   }))
+}
+
+// Concours et giveaways en cours (Discord), affiches sous les actualites
+async function newsEvents(): Promise<NewsEvent[]> {
+  if (preview) return []
+  const { data } = await community.feed()
+  if (!data) return []
+  const list = [...(data.contest ? [{ id: data.contest.id, title: data.contest.name, endsAt: data.contest.endsAt, url: data.contest.url }] : []), ...data.giveaways.map(g => ({ id: g.id, title: g.prize, endsAt: g.endsAt, url: g.url }))]
+  return list.filter(e => Date.parse(e.endsAt) > Date.now()).map(e => ({ ...e, url: allowedLink(e.url) ? e.url : '' }))
 }
 
 async function communityLinks(): Promise<{ discord: string; help: string; site: string }> {
@@ -261,7 +273,14 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.linksCommunity, () => communityLinks())
   ipcMain.handle(IPC.newsList, () => newsList())
-  ipcMain.handle(IPC.profileState, () => preview ? PREVIEW_PROFILE : account.current())
+  ipcMain.handle(IPC.newsEvents, () => newsEvents())
+  registerPages({ account, panelUrl: community.panelUrl, cacheFile: path.join(app.getPath('userData'), 'textes-cache.json'), openUrl: url => shell.openExternal(url), log: message => void logger.write('warning', message) })
+  ipcMain.handle(IPC.profileState, async () => {
+    if (preview) return PREVIEW_PROFILE
+    const state = await account.current()
+    if (mapHeld) void releaseMap(state)
+    return state
+  })
   ipcMain.handle(IPC.profileLink, () => account.link())
   ipcMain.handle(IPC.updateState, () => PREVIEW_UPDATE[preview] ?? updater.current())
   ipcMain.handle(IPC.updateInstall, () => updater.install())
@@ -273,6 +292,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.mapState, () => PREVIEW_MAP[preview] ?? map.current())
   ipcMain.handle(IPC.mapDownload, () => {
     if (PREVIEW_MAP[preview]) return PREVIEW_MAP[preview]
+    if (mapHeld) return map.current()
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
     return map.download()
   })
@@ -289,10 +309,25 @@ function registerIpc(): void {
 // Au demarrage : la carte se met a jour toute seule (premiere installation comprise), JOUER reste grise jusque-la
 async function startMap(): Promise<void> {
   if (preview) return
-  const state = await map.check()
-  if (state.status === 'missing' || state.status === 'outdated') void map.download()
+  const [state, profile] = await Promise.all([map.check(), account.current()])
+  if (state.status !== 'missing' && state.status !== 'outdated') return
+  // Nouveau venu : la carte (plusieurs Go) attend que son ecrit soit valide. Une carte deja installee se met a jour.
+  if (!mapAllowed(profile, isMapInstalled(state))) { mapHeld = true; return }
+  void map.download()
 }
 
-app.whenReady().then(() => { registerIpc(); createWindow(); updater.start(); void startMap(); void logger.write('info', 'Vinheim (mini launcher) démarré.') })
+// Carte retenue au demarrage : elle part des que le profil le permet (relu par la fenetre)
+let mapHeld = false
+async function releaseMap(profile: ProfileState): Promise<void> {
+  if (!mapAllowed(profile, false)) return
+  mapHeld = false
+  void map.download()
+}
+
+app.whenReady().then(() => {
+  // Seule autorisation accordee a la fenetre : le micro, pour le test de la whitelist
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, allow, details) => allow(permission === 'media' && !('mediaTypes' in details && details.mediaTypes?.includes('video'))))
+  registerIpc(); createWindow(); updater.start(); void startMap(); void logger.write('info', 'Vinheim (mini launcher) démarré.')
+})
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })

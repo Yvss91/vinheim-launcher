@@ -116,17 +116,67 @@ export const IPC = {
   mapChanged: 'map:changed',
   profileState: 'profile:state',
   profileLink: 'profile:link',
+  profileLogout: 'profile:logout',
+  steamLink: 'steam:link',
   newsList: 'news:list',
+  newsEvents: 'news:events',
+  contentGet: 'content:get',
+  spaceGet: 'space:get',
+  wlState: 'wl:state',
+  wlSave: 'wl:save',
+  wlQuiz: 'wl:quiz',
+  wlVoice: 'wl:voice',
+  reportSend: 'report:send',
   nanosState: 'nanos:state',
   nanosOpenBranch: 'nanos:open-branch',
   nanosForceUpdate: 'nanos:force-update'
 } as const
 
 // Bloc profil du grand launcher : compte Discord lie une fois (jeton du site, docs/launcher-api.md du panel)
-export type Profile = { name: string; avatar: string | null; whitelisted: boolean; character: { name: string; level: number; clanName: string | null } | null }
-export type ProfileState = { status: 'none' } | { status: 'linking' } | { status: 'linked'; profile: Profile }
-// Colonne Actualites : les 4 dernieres nouvelles du site, un clic ouvre la nouvelle
-export type NewsItem = { id: string; title: string; publishedAt: string; url: string; tag?: string; imageUrl?: string; excerpt?: string }
+// application = etat de la candidature ; whitelistOff = serveur ouvert a tous ; staff = membre de l'equipe
+export type Profile = { name: string; avatar: string | null; whitelisted: boolean; whitelistOff: boolean; staff: boolean; steamLinked: boolean; application: string | null; character: { name: string; level: number; clanName: string | null } | null }
+// offline = le site n'a pas repondu, on ne sait donc pas qui est le joueur
+export type ProfileState = { status: 'none'; offline?: boolean } | { status: 'linking' } | { status: 'linked'; profile: Profile }
+// Nouvelles du site (panel > Actus et launcher), lues dans le launcher ; body = texte complet
+export type NewsItem = { id: string; title: string; publishedAt: string; url: string; tag?: string; imageUrl?: string; excerpt?: string; body?: string }
+export type NewsEvent = { id: string; title: string; endsAt: string; url: string }
+
+// Pages internes (shared/pages.ts). Textes du site : reglement et lore
+export type LoreView = 'overview' | 'west' | 'east' | 'tingnes'
+export type SiteContent = {
+  rulesUpdated: string
+  rules: Array<{ id: string; title: string; rules: Array<{ title: string; text: string; example?: string }> }>
+  lore: Array<{ id: string; label: string; title: string; lead: string; view: LoreView; blocks: Array<{ t: 'p' | 'h' | 'q'; text: string }> }>
+}
+// Whitelist : etat rendu par /api/public/admission (memes regles que le site, c'est le site qui tranche)
+export type AdmissionState = {
+  gate: 'connect' | 'whitelisted' | 'status' | 'closed' | 'form'
+  inDiscord: boolean
+  steamLinked: boolean
+  name: string | null
+  invite: string
+  intro: string
+  questions: Array<{ id: string; section?: string; label: string; type: 'short' | 'long' | 'choice'; options: string[]; required: boolean }>
+  application: { status: string; answers: Record<string, string>; reviewerNote: string | null; updatedAt: string } | null
+  quiz: { state: 'off' | 'none' | 'running' | 'passed' | 'failed'; score: number | null; total: number | null; retryAt: string | null; count: number; seconds: number; pass: number }
+  voice: { enabled: boolean; sentence: string; maxSeconds: number; has: boolean; durationMs: number }
+}
+export type QuizLive = { state: string; index?: number; total?: number; seconds?: number; leftMs?: number; question?: { q: string; answers: string[] } | null; score?: number; pass?: number }
+export type QuizAction = { action: 'start' | 'answer' | 'blur'; choice?: number | null; index?: number } | null
+export type VoiceTake = { bytes: ArrayBuffer; mime: string; durationMs: number; device: string }
+export type PlayerSpace = {
+  steamLinked: boolean
+  player: { name: string; profession: string | null; level: number; playtimeSec: number; clanName: string | null } | null
+  sessionCount: number
+  sessions: Array<{ id: string; start: string; end: string | null; durationSec: number }>
+  clan: { name: string; members: Array<{ name: string; online: boolean; level: number; profession: string | null; me: boolean }> } | null
+  whitelist: { whitelisted: boolean; status: string; label: string }
+  purchases: Array<{ id: string; at: string; label: string; amount: number | null; currency: string | null; status: string }>
+  oral: { when: string; note: string; at: string } | null
+  waitingRoomUrl: string | null
+}
+// Reponse d'un appel au site : la donnee, ou la phrase a montrer au joueur
+export type SiteReply<T> = { ok: true; data: T } | { ok: false; error: string; status: number }
 
 // Ce que la fenetre du mini launcher (renderer/App.tsx) peut demander au processus principal
 export type VinheimDesktopApi = {
@@ -142,8 +192,20 @@ export type VinheimDesktopApi = {
   // open = ouvre le client Steam ; running = Steam ouvert et connecte sur ce PC (necessaire pour lancer nanos world)
   steam: { open(): Promise<void>; running(): Promise<boolean> }
   // Profil : etat (jeton garde chiffre sur le PC), liaison du compte par le navigateur
-  profile: { state(): Promise<ProfileState>; link(): Promise<ProfileState> }
-  news: { list(): Promise<NewsItem[]> }
+  profile: { state(): Promise<ProfileState>; link(): Promise<ProfileState>; logout(): Promise<ProfileState> }
+  news: { list(): Promise<NewsItem[]>; events(): Promise<NewsEvent[]> }
+  // Reglement et lore : ceux du site, sinon la copie livree avec le launcher
+  content: { get(): Promise<SiteContent> }
+  space: { get(): Promise<SiteReply<PlayerSpace>> }
+  // Whitelist, avec le jeton du compte ; steam = relier Steam dans le navigateur
+  whitelist: {
+    state(): Promise<SiteReply<AdmissionState>>
+    save(answers: Record<string, string>, submit: boolean): Promise<SiteReply<null>>
+    quiz(action: QuizAction): Promise<SiteReply<QuizLive>>
+    voice(take: VoiceTake): Promise<SiteReply<null>>
+    steam(): Promise<void>
+  }
+  report: { send(text: string, category: 'joueur' | 'bug' | 'autre'): Promise<SiteReply<null>> }
   // Branche bleeding-edge de nanos world : etat (relu a chaque appel), page du jeu dans Steam, mise a jour forcee
   nanos: { state(): Promise<NanosState>; openBranch(): Promise<void>; forceUpdate(): Promise<void> }
   map: { state(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; verify(): Promise<MapState>; onChange(listener: (state: MapState) => void): () => void }
