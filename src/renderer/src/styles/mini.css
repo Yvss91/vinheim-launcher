@@ -227,10 +227,18 @@ button:disabled {
   bottom: 66px;
   width: 210px;
   height: 180px;
-  background:
-    radial-gradient(circle at 30% 70%, rgba(152, 29, 37, 0.2), transparent 65%),
-    url('../assets/kit/runes.webp') -14px 10px / 170px no-repeat;
+  background: radial-gradient(circle at 30% 70%, rgba(152, 29, 37, 0.2), transparent 65%);
   opacity: 0.18;
+  pointer-events: none;
+}
+
+/* Cercle de runes, meme place qu'avant (170 px) ; la marge laisse monter les braises */
+.v9-runes {
+  position: absolute;
+  left: -78px;
+  bottom: 36px;
+  width: 230px;
+  height: 230px;
   pointer-events: none;
 }
 

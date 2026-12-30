@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { glow, isAwake } from './fx'
 import { newSpark, sparkAlpha, stepSpark, type Spark } from './sparkMotion'
 
 const W = 1120
@@ -6,19 +7,6 @@ const H = 640
 const STEP = 1 / 30 // 30 images par seconde suffisent et menagent la carte graphique
 const DRAW = 1.7 // duree du trace du contour a l'ouverture
 const LAP = 0.085 // tours de contour par seconde
-
-function glow(colors: string[], n: number): HTMLCanvasElement {
-  const c = document.createElement('canvas')
-  c.width = c.height = n
-  const g = c.getContext('2d')
-  if (g) {
-    const q = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2)
-    colors.forEach((k, i) => q.addColorStop(i / (colors.length - 1), k))
-    g.fillStyle = q
-    g.fillRect(0, 0, n, n)
-  }
-  return c
-}
 
 /** Lueur qui parcourt le contour rouge et pluie legere d'etincelles sur tout le launcher.
     S'eteint quand la fenetre n'est plus active : rien ne tourne pendant que le joueur est en jeu. */
@@ -60,7 +48,6 @@ export default function Sparks() {
 
     let sparks: Spark[] = []
     let t = 0, last = 0, raf = 0, power = 1
-    const awake = (): boolean => !document.hidden && document.hasFocus()
     const chance = (perSecond: number): boolean => Math.random() < perSecond * STEP
 
     const draw = (): void => {
@@ -75,7 +62,7 @@ export default function Sparks() {
         const on = Math.min(1, (t - DRAW - 0.4) / 0.8) * 0.7 * power
         for (const o of [0, 0.5]) { const s = top + ((t - DRAW - 0.4) * LAP + o) * len; trail(s, 1, 260, on); heads.push(s) }
       }
-      if (awake()) {
+      if (isAwake()) {
         for (const s of heads) { const h = at(s); if (h.y < 60 && chance(6.6)) sparks.push(newSpark(h.x, h.y, 1.2)) }
         if (t > 0.9 && chance(7.2)) { const h = at(top - 60 + Math.random() * 1040); sparks.push(newSpark(h.x, h.y)) }
         // le vent vide le bord droit : quelques etincelles partent aussi de ce cote
@@ -95,7 +82,7 @@ export default function Sparks() {
       if (now - last >= STEP * 1000 - 4) {
         last = now
         t += STEP
-        power = Math.max(0, Math.min(1, power + (awake() ? STEP : -STEP)))
+        power = Math.max(0, Math.min(1, power + (isAwake() ? STEP : -STEP)))
         draw()
       }
       if (power > 0) raf = requestAnimationFrame(loop)

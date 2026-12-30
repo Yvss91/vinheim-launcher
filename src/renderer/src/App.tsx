@@ -13,6 +13,7 @@ import { Shop, type Payment } from './pages/Shop'
 import { Space, Tracking } from './pages/Space'
 import { PageTitle, type PageId } from './pages/ui'
 import { Apply, Closed, Connect } from './pages/Whitelist'
+import RuneRing from './RuneRing'
 import Sparks from './Sparks'
 
 // Launcher Vinheim v9 (1120 x 640 Electron transparent) :
@@ -346,6 +347,7 @@ export default function App(): React.JSX.Element {
           </nav>
 
           <div className="v9-side-orn" aria-hidden="true" />
+          <RuneRing />
 
           <div className="v9-side-ft">
             {profile.status === 'linked' ? (
