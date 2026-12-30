@@ -132,8 +132,7 @@ export const IPC = {
   wlVoice: 'wl:voice',
   reportSend: 'report:send',
   nanosState: 'nanos:state',
-  nanosOpenBranch: 'nanos:open-branch',
-  nanosForceUpdate: 'nanos:force-update'
+  nanosOpenBranch: 'nanos:open-branch'
 } as const
 
 // Bloc profil du grand launcher : compte Discord lie une fois (jeton du site, docs/launcher-api.md du panel)
@@ -229,7 +228,7 @@ export type VinheimDesktopApi = {
     steam(): Promise<void>
   }
   report: { send(text: string, category: 'joueur' | 'bug' | 'autre'): Promise<SiteReply<null>> }
-  // Branche bleeding-edge de nanos world : etat (relu a chaque appel), page du jeu dans Steam, mise a jour forcee
-  nanos: { state(): Promise<NanosState>; openBranch(): Promise<void>; forceUpdate(): Promise<void> }
+  // Branche bleeding-edge de nanos world : etat (relu a chaque appel), page du jeu dans Steam
+  nanos: { state(): Promise<NanosState>; openBranch(): Promise<void> }
   map: { state(): Promise<MapState>; download(): Promise<MapState>; pause(): Promise<void>; verify(): Promise<MapState>; onChange(listener: (state: MapState) => void): () => void }
 }

@@ -137,7 +137,7 @@ export function nanosBranchState({ manifest, steamOpen, written = false }: Branc
     (manifest.targetBuildId !== '' && manifest.targetBuildId !== '0' && manifest.targetBuildId !== manifest.buildId)
   if (!pending) return { ...base, status: 'ok', percent: null, stalled: false }
   const percent = manifest.bytesToDownload > 0 ? Math.max(0, Math.min(100, Math.floor((manifest.bytesDownloaded / manifest.bytesToDownload) * 100))) : null
-  // En attente sans que Steam y travaille (mise a jour en pause, ou « mettre a jour au lancement ») : bouton pour la forcer
+  // En attente sans que Steam y travaille (mise a jour en pause, ou « mettre a jour au lancement ») : le joueur doit la lancer dans Steam
   const stalled = steamOpen && (flags & ACTIVE) === 0
   return { ...base, status: 'updating', percent: (flags & ACTIVE) !== 0 ? percent : null, stalled }
 }

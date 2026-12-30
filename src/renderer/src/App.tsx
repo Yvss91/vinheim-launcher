@@ -186,7 +186,7 @@ export default function App(): React.JSX.Element {
         setNotice(result.message)
         return
       }
-      if (view.phase === 'update' && view.force) { await api.nanos.forceUpdate(); return }
+      if (steamUpdating) { await api.nanos.openBranch(); return }
       if (view.phase !== 'problem') return
       if (view.action === 'install') await api.game.install()
       else if (view.action === 'steam') await api.steam.open()
@@ -196,15 +196,16 @@ export default function App(): React.JSX.Element {
     } finally { setBusy(false) }
   }
 
-  const forceNanos = view.phase === 'update' && Boolean(view.force)
+  // nanos world se met a jour dans Steam : le bouton y emmene au lieu d'annoncer une mise a jour du launcher
+  const steamUpdating = view.phase === 'update' && Boolean(view.steam)
   const mainLabel = upd?.phase === 'ready'
     ? 'METTRE À JOUR'
     : upd
       ? 'MISE À JOUR…'
       : gate !== 'open'
         ? (gate === 'login' || gate === 'apply' ? 'CANDIDATER' : 'MON DOSSIER')
-      : forceNanos
-        ? 'FORCER LA MAJ'
+      : steamUpdating
+        ? 'OUVRIR STEAM'
         : view.phase === 'problem'
           ? (view.action === 'install' ? 'INSTALLER' : view.action === 'steam' || view.action === 'branch' ? 'OUVRIR STEAM' : 'RÉESSAYER')
           : view.phase === 'update'
@@ -212,7 +213,7 @@ export default function App(): React.JSX.Element {
             : view.phase === 'checking'
               ? 'VÉRIFICATION…'
               : 'JOUER'
-  const mainDisabled = upd ? busy || upd.phase !== 'ready' : gate !== 'open' ? false : busy || (view.phase === 'update' && !forceNanos) || view.phase === 'checking'
+  const mainDisabled = upd ? busy || upd.phase !== 'ready' : gate !== 'open' ? false : busy || (view.phase === 'update' && !steamUpdating) || view.phase === 'checking'
   const open = (url: string | undefined): void => { if (url) void api.links.open(url) }
   const canVerify = !upd && (map.status === 'ready' || (map.status === 'error' && map.reason === 'corrupt'))
   const verify = (): void => { if (canVerify) void api.map.verify() }
@@ -298,10 +299,10 @@ export default function App(): React.JSX.Element {
 
   // Page Aide : ce qui va et ce qui bloque, avec le bouton qui repare
   const mapOk = map.status === 'ready' || map.status === 'checking'
-  const nanosOk = game?.installed !== false && !(view.phase === 'problem' && view.code === 'branch') && !(nanos && nanos.status !== 'ok' && view.phase === 'update' && map.status === 'ready')
+  const nanosOk = game?.installed !== false && !(view.phase === 'problem' && (view.code === 'branch' || view.code === 'nanos')) && !(nanos && nanos.status !== 'ok' && view.phase === 'update' && map.status === 'ready')
   const health: HealthRow[] = [
     { name: 'Steam', ok: steamRunning !== false, line: steamRunning === false ? 'Fermé' : 'Ouvert', action: steamRunning === false ? { label: 'Ouvrir Steam', run: () => void api.steam.open().then(refreshSteam) } : undefined },
-    { name: 'nanos world', ok: nanosOk, line: game?.installed === false ? 'Pas installé' : nanosOk ? 'À jour' : view.phase === 'problem' ? view.title : 'Mise à jour en cours', action: game?.installed === false ? { label: 'Installer', run: () => void api.game.install() } : undefined },
+    { name: 'nanos world', ok: nanosOk, line: game?.installed === false ? 'Pas installé' : nanosOk ? 'À jour' : view.phase === 'problem' ? view.title : view.phase === 'update' ? view.line : 'Mise à jour dans Steam', action: game?.installed === false ? { label: 'Installer', run: () => void api.game.install() } : nanosOk ? undefined : { label: 'Ouvrir Steam', run: () => void api.nanos.openBranch() } },
     { name: 'Carte de Vinheim', ok: mapOk || gate !== 'open', line: gate === 'login' || gate === 'apply' || gate === 'wait' ? 'Se télécharge après ton écrit' : map.status === 'ready' ? mapVer || 'Vérifiée' : map.status === 'checking' ? 'Vérification…' : view.phase === 'update' ? view.line : view.phase === 'problem' ? view.title : 'À télécharger', action: canVerify ? { label: 'Revérifier', run: verify } : map.status === 'error' ? { label: 'Réessayer', run: () => void api.map.download() } : undefined },
     { name: 'Serveur', ok: !server || server.online, line: !server ? 'Connexion…' : server.online ? `En ligne${server.latency ? `, ${server.latency} ms` : ''}` : 'Hors ligne' },
     { name: 'Compte', ok: linked && profile.profile.steamLinked, line: linked ? (profile.profile.steamLinked ? 'Discord et Steam reliés' : 'Steam à relier') : 'Discord à relier', action: linked && profile.profile.steamLinked ? undefined : { label: 'Relier', run: () => goTo('me') } },
@@ -461,7 +462,7 @@ export default function App(): React.JSX.Element {
           <section className="v9-action" aria-live="polite">
             <button
               type="button"
-              className={isPlayReady ? 'v9-play' : isProblem ? 'v9-play is-err' : 'v9-play is-dl'}
+              className={isPlayReady || (steamUpdating && !upd) ? 'v9-play' : isProblem ? 'v9-play is-err' : 'v9-play is-dl'}
               disabled={mainDisabled}
               onClick={() => void onMain()}
             >

@@ -69,10 +69,6 @@ export class NanosBranchService {
     }
   }
 
-  // Page du jeu dans la bibliotheque Steam (le joueur y fait clic droit > Proprietes > Versions beta)
+  // Page du jeu dans la bibliotheque Steam (bouton Mettre a jour ; clic droit > Proprietes > Versions beta)
   openBranch(): Promise<void> { return shell.openExternal(`steam://nav/games/details/${NANOS_PLAYTEST_APP_ID}`) }
-
-  // Mise a jour bloquee (en pause, ou Steam reglé sur « mettre a jour au lancement ») : steam://validate verifie
-  // l'installation et telecharge ce qui manque de la branche choisie. steam://install ne fait rien sur un jeu deja installe.
-  forceUpdate(): Promise<void> { return shell.openExternal(`steam://validate/${NANOS_PLAYTEST_APP_ID}`) }
 }

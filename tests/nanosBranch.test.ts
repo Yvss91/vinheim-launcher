@@ -135,9 +135,9 @@ describe('vue du launcher', () => {
     expect(view.phase === 'problem' && view.solution).toContain('Versions bêta > bleeding-edge')
   })
 
-  it('mise a jour de nanos world : barre, JOUER grise ; bloquee : bouton pour la forcer', () => {
-    expect(computeView({ ...base, nanos: n({ status: 'updating', percent: 30 }) })).toMatchObject({ phase: 'update', percent: 30, title: 'MISE À JOUR DE NANOS WORLD', force: false })
-    expect(computeView({ ...base, nanos: n({ status: 'updating', stalled: true }) })).toMatchObject({ phase: 'update', force: true })
+  it('mise a jour de nanos world : faite par Steam, le launcher y emmene', () => {
+    expect(computeView({ ...base, nanos: n({ status: 'updating', percent: 30 }) })).toMatchObject({ phase: 'update', percent: 30, line: 'Steam met nanos world à jour', steam: true })
+    expect(computeView({ ...base, nanos: n({ status: 'updating', stalled: true }) })).toMatchObject({ phase: 'problem', code: 'nanos', title: 'Mets nanos world à jour dans Steam', action: 'branch' })
     expect(computeView({ ...base, steamRunning: false, nanos: n({ status: 'updating', steamOpen: false }) })).toMatchObject({ phase: 'problem', code: 'steam', action: 'steam' })
   })
 

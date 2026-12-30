@@ -4,14 +4,14 @@ import { formatBytes, formatEta, formatProgress } from './map'
 // Ce qu'affiche le mini launcher, decide ici (fonction pure, testee) a partir de l'etat du jeu, de Steam,
 // de la map et du serveur. Trois etats : mise a jour, pret, probleme (cause exacte + solution en mots simples).
 
-export type ProblemCode = 'nogame' | 'steam' | 'server' | 'disk' | 'network' | 'manifest' | 'corrupt' | 'branch'
+export type ProblemCode = 'nogame' | 'steam' | 'server' | 'disk' | 'network' | 'manifest' | 'corrupt' | 'branch' | 'nanos'
 // action du gros bouton en cas de probleme : retry = REESSAYER ; install = ouvre l'installation Steam ; steam = ouvre Steam ;
-// branch = ouvre la page de nanos world dans Steam (pour choisir la branche bleeding-edge)
+// branch = ouvre la page de nanos world dans Steam (choisir la branche bleeding-edge, ou mettre le jeu a jour)
 export type ProblemAction = 'retry' | 'install' | 'steam' | 'branch'
 
 export type LauncherView =
   | { phase: 'checking'; line: string }
-  | { phase: 'update'; line: string; percent: number | null; detail: string; paused: boolean; canPause: boolean; title?: string; force?: boolean }
+  | { phase: 'update'; line: string; percent: number | null; detail: string; paused: boolean; canPause: boolean; steam?: boolean }
   | { phase: 'ready'; line: string }
   | { phase: 'problem'; code: ProblemCode; title: string; solution: string; action: ProblemAction }
 
@@ -76,11 +76,10 @@ export function computeView({ game, map, steamRunning, server, nanos }: ViewInpu
       : problem('branch', 'Version de nanos world', 'Ouvre Steam, puis choisis la version bêta bleeding-edge de nanos world Playtest.', 'steam')
   }
   if (nanos?.status === 'updating') {
-    if (!nanos.steamOpen) return problem('steam', 'Steam est fermé', 'Ouvre Steam : il mettra nanos world à jour en version bleeding-edge.', 'steam')
-    return {
-      phase: 'update', title: 'MISE À JOUR DE NANOS WORLD', line: 'Mise à jour de nanos world…', percent: nanos.percent,
-      detail: nanos.stalled ? 'Steam attend : Forcer la mise à jour' : 'Téléchargement par Steam (bleeding-edge)', paused: false, canPause: false, force: nanos.stalled
-    }
+    if (!nanos.steamOpen) return problem('steam', 'Steam est fermé', 'Ouvre Steam pour mettre nanos world à jour.', 'steam')
+    // C'est Steam qui met nanos world a jour, jamais le launcher : le texte le dit et le bouton ouvre Steam
+    if (nanos.stalled) return problem('nanos', 'Mets nanos world à jour dans Steam', 'Bibliothèque > nanos world Playtest > Mettre à jour', 'branch')
+    return { phase: 'update', line: 'Steam met nanos world à jour', percent: nanos.percent, detail: 'Attends la fin dans Steam', paused: false, canPause: false, steam: true }
   }
   if (steamRunning === false) return problem('steam', 'Steam est fermé', 'Steam doit être ouvert pour lancer Vinheim.', 'steam')
   if (server && !server.online) return problem('server', 'Le serveur ne répond pas', 'Le serveur redémarre, réessaie dans quelques minutes.')
