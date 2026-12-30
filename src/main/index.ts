@@ -252,7 +252,7 @@ function registerIpc(): void {
     // Le serveur tourne en bleeding-edge : un nanos world sur une autre branche ou pas a jour ne pourrait pas s'y connecter
     const branch = preview ? PREVIEW_NANOS[preview] ?? PREVIEW_NANOS_OK : await nanos.state()
     if (branch.status === 'branch') return { success: false, message: 'Passe nanos world Playtest sur la version bêta bleeding-edge dans Steam.' }
-    if (branch.status === 'updating') return { success: false, message: 'Attends la fin de la mise à jour de nanos world dans Steam.' }
+    if (branch.status === 'updating') return { success: false, message: 'Mets nanos world à jour dans Steam avant de jouer.' }
     const [prefs, server] = await Promise.all([settings.get(), currentServer()])
     const boosted = await syncBoost(prefs.boostFps)
     const result = await gameLauncher.launch(CONNECT_ARGS, server)
@@ -288,7 +288,6 @@ function registerIpc(): void {
   ipcMain.handle(IPC.steamRunning, () => steamRunning())
   ipcMain.handle(IPC.nanosState, () => preview ? PREVIEW_NANOS[preview] ?? PREVIEW_NANOS_OK : nanos.state())
   ipcMain.handle(IPC.nanosOpenBranch, () => nanos.openBranch())
-  ipcMain.handle(IPC.nanosForceUpdate, () => nanos.forceUpdate())
   ipcMain.handle(IPC.mapState, () => PREVIEW_MAP[preview] ?? map.current())
   ipcMain.handle(IPC.mapDownload, () => {
     if (PREVIEW_MAP[preview]) return PREVIEW_MAP[preview]

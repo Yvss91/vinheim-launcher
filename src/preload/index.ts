@@ -42,7 +42,7 @@ const api: VinheimDesktopApi = {
     steam: () => ipcRenderer.invoke(IPC.steamLink)
   },
   report: { send: (text, category) => ipcRenderer.invoke(IPC.reportSend, { text, category }) },
-  nanos: { state: () => ipcRenderer.invoke(IPC.nanosState), openBranch: () => ipcRenderer.invoke(IPC.nanosOpenBranch), forceUpdate: () => ipcRenderer.invoke(IPC.nanosForceUpdate) },
+  nanos: { state: () => ipcRenderer.invoke(IPC.nanosState), openBranch: () => ipcRenderer.invoke(IPC.nanosOpenBranch) },
   map: {
     state: () => ipcRenderer.invoke(IPC.mapState),
     download: () => ipcRenderer.invoke(IPC.mapDownload),
