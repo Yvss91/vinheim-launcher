@@ -1,6 +1,6 @@
 {
   "name": "vinheim-launcher",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Launcher officiel du serveur Vinheim RP (nanos world)",
   "main": "out/main/index.js",
   "license": "UNLICENSED",
