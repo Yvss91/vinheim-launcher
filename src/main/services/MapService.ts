@@ -4,48 +4,42 @@ import { mkdir, readFile, rename, rm, rmdir, stat, statfs, writeFile } from 'nod
 import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
-import type { MapManifest, MapManifestFile, MapProblem, MapRetryReason, MapState } from '../../shared/contracts'
-import { emptyMapRecord, isGameManaged, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, safeRelativePath, type LocalMapRecord } from '../../shared/map'
+import type { MapManifest, MapManifestArchive, MapManifestFile, MapProblem, MapRetryReason, MapState } from '../../shared/contracts'
+import { allManifestFiles, emptyMapRecord, isGameManaged, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, safeRelativePath, type LocalMapRecord } from '../../shared/map'
 import { backoffMs, parseRetryAfter, RequestPacer, requestsPerSecondFor, sleep } from './requestPacer'
+import { extractTarGzVerified } from './tarGz'
 
-// Telechargement de la map de Vinheim (Cloudflare R2) dans <nanos world>/Server/Assets, avec garde-fous :
-// (nanos world ne lit et n'ecrit ses packs que la, meme chez un joueur. Jusqu'a la 0.4.20 la carte allait dans
-//  <nanos world>/Assets : le jeu ne la voyait pas et la retelechargeait depuis le serveur, plusieurs Go. Voir adopt().)
-// - tout arrive d'abord dans <nanos world>/Server/.vinheim-maj (meme disque) : l'ancienne carte reste en place et jouable
-//   tant que la nouvelle n'est pas complete ET verifiee ; la bascule (renommages) se fait a la toute fin ;
-// - chaque fichier s'ecrit en .part ; une coupure, une pause ou un redemarrage du PC reprend au meme octet
-//   (requete HTTP « Range »), sans retelecharger ce qui est deja la ;
-// - chaque fichier est verifie (taille + sha256 du manifeste) ; abime -> efface et retelecharge tout seul ;
-// - coupure reseau ou serveur en panne : nouveaux essais automatiques avec une attente qui grandit (et un peu de hasard) ;
-//   un fichier qui echoue a tous ses essais passe en fin de liste, les autres continuent ;
-// - requetes cadencees (requestPacer.ts) : rester sous la limite de Cloudflare au lieu de se faire refuser ;
-// - place sur le disque verifiee avant de commencer ; disque plein -> on dit combien liberer.
+// Telechargement de la map ET du pack de Vinheim (Cloudflare R2 ferme) dans <nanos world>/Server/Assets :
+// - liens temporaires signes demandes au site (r2Signer) apres verification du compte et de la whitelist,
+//   renouveles automatiquement avant expiration ou en cas de HTTP 403 (apres une pause ou un telechargement lent) ;
+// - fichiers directs (map) + archives .tar.gz (pack) telecharges d'abord dans <nanos world>/Server/.vinheim-maj ;
+// - chaque fichier/archive s'ecrit en .part avec reprise HTTP Range au meme octet et verification sha256 ;
+// - chaque fichier extrait d'une archive est verifie (taille + sha256) ; bascule atomique a la toute fin.
+
+export type R2Signer = {
+  manifestUrl(): Promise<{ ok: true; url: string; expiresAt: string } | { ok: false; status: number; error: string }>
+  signKeys(keys: string[]): Promise<{ ok: true; urls: Record<string, string>; expiresAt: string } | { ok: false; status: number; error: string }>
+}
 
 type RetryOptions = {
-  // essais par fichier SANS AUCUN octet de plus (coupure, 403, 5xx), attente entre deux (doublee, plafonnee, part de hasard)
   attempts: number
   baseDelayMs: number
   maxDelayMs: number
-  // plus aucun octet recu pendant ce temps -> la connexion est consideree coupee
   stallMs: number
-  // fichier abime : nouveaux essais immediats avant d'abandonner
   corruptAttempts: number
 }
 
 type Options = {
   manifestUrl: string
+  r2Signer?: R2Signer
   gameFolder(): string | null
   stateFile: string
   emit(state: MapState): void
   log(message: string): void
   retry?: Partial<RetryOptions>
-  // envoye au serveur de la carte avec chaque requete
   userAgent?: string
-  // cadence maximale ; par defaut selon l'adresse des fichiers
   requestsPerSecond?: number
-  // place libre (octets) sur le disque du dossier ; remplacable dans les tests
   freeSpace?(folder: string): Promise<number | null>
-  // tests seulement : redirige l'adresse d'un fichier (le manifeste exige https, les tests servent en http local)
   fileUrl?(url: string): string
 }
 
@@ -53,41 +47,98 @@ const PROGRESS_EVERY_MS = 250
 const SPEED_WINDOW_MS = 5_000
 const DISK_MARGIN = 256 * 1024 * 1024
 const STAGING = '.vinheim-maj'
-// 6 a la fois : remplit une fibre. La limite de r2.dev porte sur le nombre de requetes, tenue par RequestPacer.
 const DOWNLOAD_CONCURRENCY = 6
 const ADOPT_CONCURRENCY = 6
-// passages d'un fichier dans la liste (avec tous ses essais a chaque fois) avant de le declarer perdu
 const FILE_ROUNDS = 3
-// serveur qui ne fait que refuser (429) pendant tout ce temps, sans un seul octet : on arrete
 const BUSY_GIVE_UP_MS = 30 * 60_000
 const MAX_RETRY_AFTER_MS = 10 * 60_000
 const STAGING_SAVE_MS = 2_000
 const MANIFEST_ATTEMPTS = 3
 const MANIFEST_BUSY_ATTEMPTS = 8
+const SIGN_BATCH_SIZE = 400
+const SIGN_REFRESH_MARGIN_MS = 120_000
+const MAX_SIGN_REFRESHES_PER_ITEM = 4
 const DEFAULT_RETRY: RetryOptions = { attempts: 10, baseDelayMs: 2_000, maxDelayMs: 60_000, stallMs: 30_000, corruptAttempts: 3 }
 const DEFAULT_USER_AGENT = 'VinheimLauncher'
 
 class CorruptError extends Error {}
 class DiskFullError extends Error { constructor(public needBytes: number) { super('Disque plein') } }
-// Serveur qui demande de ralentir (429, limite de Cloudflare) : tout le monde attend, sans compter un echec
 class SlowDownError extends Error { constructor(public waitMs: number | null) { super('Serveur occupé (HTTP 429)') } }
-// Reponse d'erreur du serveur : internet marche, c'est le serveur de la carte qui ne va pas
 class HttpError extends Error { constructor(public status: number, public waitMs: number | null) { super(`HTTP ${status}`) } }
 class GiveUpError extends Error { constructor(public reason: MapProblem, message: string) { super(message) } }
 
-// Etat du dossier de transit : version visee et fichiers deja telecharges ET verifies
 type StagingRecord = { version: string; files: Record<string, { size: number; sha256: string }> }
 
-// Suivi d'un telechargement, partage par toutes les connexions
 type Transfer = {
   signal: AbortSignal
   pacer: RequestPacer
-  // dernier octet recu, tous fichiers confondus : dit si internet et le serveur marchent
   lastByteAt: number
   onBytes(bytes: number): void
   onLost(bytes: number): void
-  // ce fichier attend un nouvel essai jusqu'a until ; undefined = il repart
   onWait(wait: { until: number; reason: MapRetryReason } | undefined): void
+}
+
+// Cache de liens R2 signes avec renouvellement automatique par lots avant expiration ou sur HTTP 403.
+class SignedUrlCache {
+  private readonly urls = new Map<string, { url: string; expiresAt: number }>()
+  private pendingKeys = new Set<string>()
+  private inflight: Promise<void> | null = null
+
+  constructor(private readonly signer: R2Signer, private readonly log: (m: string) => void) {}
+
+  async prefetch(keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += SIGN_BATCH_SIZE) {
+      await this.signBatch(keys.slice(i, i + SIGN_BATCH_SIZE))
+    }
+  }
+
+  async getUrl(key: string, forceRefresh = false): Promise<string> {
+    const entry = this.urls.get(key)
+    if (!forceRefresh && entry && entry.expiresAt - Date.now() > SIGN_REFRESH_MARGIN_MS) {
+      return entry.url
+    }
+    this.pendingKeys.add(key)
+    if (!this.inflight) {
+      this.inflight = this.flush().finally(() => { this.inflight = null })
+    }
+    await this.inflight
+    const refreshed = this.urls.get(key)
+    if (!refreshed) {
+      // Une autre requete etait en vol : relancer pour cette cle
+      await this.signBatch([key])
+      const retry = this.urls.get(key)
+      if (!retry) throw new GiveUpError('manifest', `Lien introuvable pour ${key}.`)
+      return retry.url
+    }
+    return refreshed.url
+  }
+
+  private async flush(): Promise<void> {
+    while (this.pendingKeys.size > 0) {
+      const batch = [...this.pendingKeys].slice(0, SIGN_BATCH_SIZE)
+      for (const k of batch) this.pendingKeys.delete(k)
+      await this.signBatch(batch)
+    }
+  }
+
+  private async signBatch(batch: string[]): Promise<void> {
+    if (!batch.length) return
+    const res = await this.signer.signKeys(batch)
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        throw new GiveUpError('auth', res.error || 'Accès réservé aux joueurs whitelistés.')
+      }
+      if (res.status === 429) {
+        throw new SlowDownError(5_000)
+      }
+      throw new HttpError(res.status || 503, null)
+    }
+    const exp = Date.parse(res.expiresAt) || (Date.now() + 10 * 60_000)
+    for (const [k, url] of Object.entries(res.urls)) {
+      this.urls.set(k, { url, expiresAt: exp })
+    }
+    this.log(`Map : ${Object.keys(res.urls).length} lien(s) R2 renouvelé(s).`)
+  }
 }
 
 export class MapService {
@@ -97,12 +148,11 @@ export class MapService {
   private readonly retry: RetryOptions
 
   constructor(private readonly options: Options) {
-    this.state = options.manifestUrl ? { status: 'checking' } : { status: 'disabled' }
+    this.state = (options.r2Signer || options.manifestUrl) ? { status: 'checking' } : { status: 'disabled' }
     this.retry = { ...DEFAULT_RETRY, ...options.retry }
   }
 
   current(): MapState { return this.state }
-  // dossier ou nanos world range ses packs ; les chemins du manifeste (Assets/...) partent de la
   folder(): string | null { const game = this.options.gameFolder(); return game ? path.join(game, 'Server') : null }
   busy(): boolean { return this.abort !== null }
 
@@ -112,18 +162,21 @@ export class MapService {
     try { return localMapRecordSchema.parse(JSON.parse(await readFile(this.options.stateFile, 'utf8'))) } catch { return emptyMapRecord() }
   }
 
-  // Ecriture sure : fichier temporaire puis renommage (un PC qui s'eteint ne laisse pas un JSON coupe en deux)
   private async writeRecord(record: LocalMapRecord): Promise<void> { await writeJson(this.options.stateFile, record) }
 
-  // Une seule lecture (taille + date) par fichier, en parallele : le controle de toute la carte reste quasi instantane
-  private async plan(manifest: MapManifest, record: LocalMapRecord, folder: string, known?: Map<string, DiskStat | null>): Promise<{ files: MapManifestFile[]; bytes: number }> {
-    const stats = known ?? await statAll(folder, manifest.files.map(file => file.path))
+  private async plan(
+    manifest: MapManifest,
+    record: LocalMapRecord,
+    folder: string,
+    known?: Map<string, DiskStat | null>
+  ): Promise<{ files: MapManifestFile[]; archives: MapManifestArchive[]; bytes: number }> {
+    const all = allManifestFiles(manifest)
+    const stats = known ?? await statAll(folder, all.map(file => file.path))
     return planMapDownload(manifest, record, file => stats.get(file)?.size ?? null, file => stats.get(file)?.mtime ?? null)
   }
 
-  // fresh = false (clic sur JOUER) : on reutilise le manifeste deja charge, seul le disque est relu
   async check(fresh = true): Promise<MapState> {
-    if (!this.options.manifestUrl) return this.set({ status: 'disabled' })
+    if (!this.options.r2Signer && !this.options.manifestUrl) return this.set({ status: 'disabled' })
     if (this.abort) return this.state
     const folder = this.folder()
     if (!folder) return this.set({ status: 'error', reason: 'nogame', message: 'Installe nanos world Playtest sur Steam.', folder: null })
@@ -131,8 +184,20 @@ export class MapService {
     this.set({ status: 'checking' })
     let raw: unknown
     try {
-      const response = await this.fetchManifest()
-      // Pas encore de carte publiee sur R2 (bucket vide) : pas de telechargement, JOUER reste possible
+      let targetUrl = this.options.manifestUrl
+      if (this.options.r2Signer) {
+        const signed = await this.options.r2Signer.manifestUrl()
+        if (!signed.ok) {
+          if (signed.status === 401 || signed.status === 403) {
+            this.options.log(`Map : accès refusé (${signed.status} : ${signed.error})`)
+            return this.set({ status: 'error', reason: 'auth', message: signed.error || 'Connecte ton compte whitelisté pour télécharger.', folder })
+          }
+          this.options.log(`Map : impossible d'obtenir le lien du manifeste (${signed.status} : ${signed.error})`)
+          return this.set({ status: 'error', reason: signed.status === 0 ? 'network' : 'manifest', message: signed.error || 'Le serveur de la carte ne répond pas.', folder })
+        }
+        targetUrl = this.options.fileUrl ? this.options.fileUrl(signed.url) : signed.url
+      }
+      const response = await this.fetchManifest(targetUrl)
       if (response.status === 404) {
         this.options.log('Map : aucun manifeste publie (404), telechargement de la carte desactive')
         return this.set({ status: 'disabled' })
@@ -146,7 +211,7 @@ export class MapService {
       this.options.log(`Map : manifeste injoignable (${String(error)})`)
       return this.set({ status: 'error', reason: 'network', message: 'Vérifie ta connexion internet.', folder })
     }
-    const parsed = parseMapManifest(raw)
+    const parsed = parseMapManifest(raw, !this.options.r2Signer)
     if (!parsed.ok) return this.set({ status: 'error', reason: 'manifest', message: parsed.message, folder })
     this.manifest = parsed.manifest
     return this.compare(parsed.manifest, folder)
@@ -154,13 +219,11 @@ export class MapService {
 
   private userAgent(): string { return this.options.userAgent ?? DEFAULT_USER_AGENT }
 
-  // Manifeste : une coupure d'une seconde, un 429 ou un 5xx passager ne doit pas afficher d'erreur au demarrage.
-  // MANIFEST_ATTEMPTS essais (plus si le serveur demande juste de ralentir) ; 404 et autres 4xx rendus tels quels.
-  private async fetchManifest(): Promise<Response> {
+  private async fetchManifest(url: string): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
       let retryAfter: number | null = null
       try {
-        const response = await fetch(this.options.manifestUrl, { signal: AbortSignal.timeout(15_000), cache: 'no-store', headers: { 'User-Agent': this.userAgent() } })
+        const response = await fetch(url, { signal: AbortSignal.timeout(15_000), cache: 'no-store', headers: { 'User-Agent': this.userAgent() } })
         const attempts = response.status === 429 ? MANIFEST_BUSY_ATTEMPTS : MANIFEST_ATTEMPTS
         if (attempt >= attempts || !isTransient(response.status)) return response
         retryAfter = retryAfterOf(response.headers.get('retry-after'))
@@ -175,12 +238,12 @@ export class MapService {
     }
   }
 
-  // Disque compare au manifeste : presence, taille et date de chaque fichier (une lecture chacun, en parallele)
   private async compare(manifest: MapManifest, folder: string): Promise<MapState> {
     const record = await this.readRecord()
-    await this.adopt(manifest, record, folder)
-    const stats = await statAll(folder, manifest.files.map(file => file.path))
-    await this.recheckTouched(manifest, record, folder, stats)
+    const allFiles = allManifestFiles(manifest)
+    await this.adopt(manifest, allFiles, record, folder)
+    const stats = await statAll(folder, allFiles.map(file => file.path))
+    await this.recheckTouched(allFiles, record, folder, stats)
     const plan = await this.plan(manifest, record, folder, stats)
     const status = mapStatus(record, plan)
     const base = { version: manifest.version, name: manifest.name, folder }
@@ -188,14 +251,16 @@ export class MapService {
       if (record.version !== manifest.version) await this.writeRecord({ ...record, version: manifest.version })
       return this.set({ status: 'ready', ...base })
     }
-    return this.set({ status, ...base, installed: record.version, downloadBytes: plan.bytes, files: plan.files.length })
+    const itemCount = plan.files.length + plan.archives.reduce((s, a) => s + a.files.length, 0)
+    return this.set({ status, ...base, installed: record.version, downloadBytes: plan.bytes, files: itemCount })
   }
 
-  // Rien a retelecharger de ce qui est deja sur le disque :
-  // 1. carte posee par un ancien launcher dans <nanos world>/Assets : deplacee (meme disque, instantane), puis ce que
-  //    CE launcher y avait mis est efface (le registre fait foi : aucun autre fichier n'est touche) ;
-  // 2. fichiers deja recus par le jeu lui-meme : gardes si leur contenu est bien celui du manifeste.
-  private async adopt(manifest: MapManifest, record: LocalMapRecord, folder: string): Promise<void> {
+  private async adopt(
+    manifest: MapManifest,
+    allFiles: Array<{ path: string; size: number; sha256: string }>,
+    record: LocalMapRecord,
+    folder: string
+  ): Promise<void> {
     const old = path.dirname(folder)
     const at = (root: string, file: string): string => path.join(root, ...file.split('/'))
     const migrating = record.root !== 'Server'
@@ -205,7 +270,7 @@ export class MapService {
     const found = await statAll(old, names)
     let moved = 0
     if (names.length) {
-      for (const file of manifest.files) {
+      for (const file of allFiles) {
         const known = legacy[file.path]
         const from = found.get(file.path)
         if (!known || !from || known.sha256 !== file.sha256 || from.size !== file.size) continue
@@ -216,18 +281,17 @@ export class MapService {
           record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: from.mtime }
           found.set(file.path, null)
           moved++
-        } catch { /* jeu ouvert : fichier tenu ; celui deja en place est verifie plus bas, l'ancien attend le prochain controle */ }
+        } catch { /* jeu ouvert */ }
       }
     }
 
-    const target = await statAll(folder, manifest.files.filter(file => !record.files[file.path]).map(file => file.path))
-    const present = manifest.files.filter(file => target.get(file.path)?.size === file.size)
+    const target = await statAll(folder, allFiles.filter(file => !record.files[file.path]).map(file => file.path))
+    const present = allFiles.filter(file => target.get(file.path)?.size === file.size)
     const totalBytes = present.reduce((sum, file) => sum + file.size, 0)
     let doneBytes = 0
     let lastEmit = 0
     let kept = 0
     let next = 0
-    // quelques fichiers a la fois : 13 Go relus un par un prenaient plus de deux minutes
     const read = async (): Promise<void> => { while (next < present.length) {
       const file = present[next++]!
       const now = Date.now()
@@ -239,13 +303,11 @@ export class MapService {
     } }
     await Promise.all(Array.from({ length: ADOPT_CONCURRENCY }, () => read()))
 
-    // L'ancienne copie ne sert plus a rien : effacee, fichier par fichier, seulement ce que le registre dit venir d'ici
     if (names.length) {
-      const wanted = new Map(manifest.files.map(file => [file.path, file.sha256]))
+      const wanted = new Map(allFiles.map(file => [file.path, file.sha256]))
       const left: LocalMapRecord['files'] = {}
       for (const file of names) {
         if (!found.get(file)) continue
-        // encore bonne et pas encore remplacee : a deplacer au prochain controle, surtout pas a effacer
         if (wanted.get(file) === legacy[file]!.sha256 && !record.files[file]) { left[file] = legacy[file]!; continue }
         try { await rm(at(old, file), { force: true }) } catch { left[file] = legacy[file]! }
       }
@@ -258,11 +320,14 @@ export class MapService {
     if (migrating || names.length || kept) await this.writeRecord(record)
   }
 
-  // Controle rapide (avant chaque JOUER et a chaque demarrage) : taille et date de chaque fichier comparees a ce que
-  // le launcher a pose. Un fichier dont seule la date a change est re-hashe : intact -> on garde, abime -> a retelecharger.
-  private async recheckTouched(manifest: MapManifest, record: LocalMapRecord, folder: string, stats: Map<string, DiskStat | null>): Promise<void> {
+  private async recheckTouched(
+    allFiles: Array<{ path: string; size: number; sha256: string }>,
+    record: LocalMapRecord,
+    folder: string,
+    stats: Map<string, DiskStat | null>
+  ): Promise<void> {
     let changed = false
-    for (const file of manifest.files) {
+    for (const file of allFiles) {
       const known = record.files[file.path]
       if (!known || known.sha256 !== file.sha256 || known.size !== file.size || known.mtime === undefined) continue
       const disk = stats.get(file.path)
@@ -275,8 +340,6 @@ export class MapService {
     if (changed) await this.writeRecord(record)
   }
 
-  // Verification complete a la demande (lien « Verifier les fichiers ») : sha256 de CHAQUE fichier installe, avec
-  // progression. Tout fichier abime ou manquant sort du registre : le controle suivant le retelecharge.
   async verify(): Promise<MapState> {
     if (this.abort) return this.state
     if (!this.manifest) await this.check()
@@ -288,7 +351,8 @@ export class MapService {
     const base = { version: manifest.version, name: manifest.name, folder }
     try {
       const record = await this.readRecord()
-      const installed = manifest.files.filter(file => { const known = record.files[file.path]; return known && known.sha256 === file.sha256 && known.size === file.size })
+      const allFiles = allManifestFiles(manifest)
+      const installed = allFiles.filter(file => { const known = record.files[file.path]; return known && known.sha256 === file.sha256 && known.size === file.size })
       const totalBytes = installed.reduce((sum, file) => sum + file.size, 0)
       let doneBytes = 0
       let lastEmit = 0
@@ -322,7 +386,6 @@ export class MapService {
     return this.check()
   }
 
-  // Pause : on coupe la connexion, les .part restent sur le disque et la reprise repart du meme octet
   pause(): void { this.abort?.abort() }
 
   async download(): Promise<MapState> {
@@ -338,8 +401,8 @@ export class MapService {
     const plan = await this.plan(manifest, record, folder)
     const stagingDir = path.join(folder, STAGING)
     const stagingFile = path.join(stagingDir, 'etat.json')
+    const archivesDir = path.join(stagingDir, '.archives')
 
-    // Transit d'une autre version (abandonnee) : on repart propre
     let staging = await readStaging(stagingFile)
     if (!staging || staging.version !== manifest.version) {
       await rm(stagingDir, { recursive: true, force: true })
@@ -348,23 +411,25 @@ export class MapService {
     const stage: StagingRecord = staging
     await writeJson(stagingFile, stage)
 
-    const stagedPath = (file: MapManifestFile): string => path.join(stagingDir, ...file.path.split('/'))
-    const isStaged = (file: MapManifestFile): boolean => {
+    const stagedPath = (rel: string): string => path.join(stagingDir, ...rel.split('/'))
+    const isFileStaged = (file: { path: string; size: number; sha256: string }): boolean => {
       const known = stage.files[file.path]
-      return !!known && known.sha256 === file.sha256 && known.size === file.size && statOf(stagedPath(file))?.size === file.size
+      return !!known && known.sha256 === file.sha256 && known.size === file.size && statOf(stagedPath(file.path))?.size === file.size
     }
+    const isArchiveStaged = (arc: MapManifestArchive): boolean => arc.files.every(f => isFileStaged(f))
+    const archiveFilePath = (arc: MapManifestArchive): string => path.join(archivesDir, arc.key.replace(/[^A-Za-z0-9._-]/g, '_'))
 
-    // Progression : deja verifie + deja en .part + ce qui arrive ; vitesse moyennee sur les 5 dernieres secondes
-    let done = plan.files.reduce((sum, file) => sum + (isStaged(file) ? file.size : Math.min(file.size, statOf(`${stagedPath(file)}.part`)?.size ?? 0)), 0)
+    // Progression : deja verifie + deja en .part + ce qui arrive
+    let done =
+      plan.files.reduce((sum, file) => sum + (isFileStaged(file) ? file.size : Math.min(file.size, statOf(`${stagedPath(file.path)}.part`)?.size ?? 0)), 0) +
+      plan.archives.reduce((sum, arc) => sum + (isArchiveStaged(arc) ? arc.size : Math.min(arc.size, statOf(`${archiveFilePath(arc)}.part`)?.size ?? 0)), 0)
+
     const samples: Array<[number, number]> = [[Date.now(), done]]
     let lastEmit = 0
-    // Connexions en attente d'un nouvel essai. On ne l'affiche que si PLUS RIEN n'avance : une connexion qui attend
-    // pendant que les autres telechargent n'est pas une coupure.
     const waits = new Map<number, { until: number; reason: MapRetryReason }>()
     let active = 0
     let transfer: Omit<Transfer, 'onWait'> | null = null
     const waiting = (): { retryInSeconds: number; retryReason: MapRetryReason } | null => {
-      // attente commune demandee par le serveur (429), une fois les fichiers deja en route termines
       const pausedFor = (transfer?.pacer.pausedUntil() ?? 0) - Date.now()
       if (transfer && pausedFor > 0 && Date.now() - transfer.lastByteAt >= 1_000) return { retryInSeconds: Math.ceil(pausedFor / 1000), retryReason: 'busy' }
       if (!waits.size || waits.size < active) return null
@@ -388,30 +453,61 @@ export class MapService {
     let ticker: NodeJS.Timeout | undefined
 
     try {
-      // Place sur le disque : ce qui reste a telecharger + une marge
+      // Place disque : octets restants a telecharger + taille decompressee des archives + marge
       const remaining = plan.bytes - done
+      const extraExtract = plan.archives.filter(a => !isArchiveStaged(a)).reduce((s, a) => s + a.files.reduce((fs, f) => fs + f.size, 0), 0)
       const free = await (this.options.freeSpace ?? freeSpaceOf)(path.dirname(folder))
-      if (free !== null && free < remaining + DISK_MARGIN) throw new DiskFullError(remaining + DISK_MARGIN - free)
+      if (free !== null && free < remaining + extraExtract + DISK_MARGIN) throw new DiskFullError(remaining + extraExtract + DISK_MARGIN - free)
 
       progress(true)
-      // Garde-fou en plus de safeRelativePath : jamais hors de <nanos world>/Assets
-      for (const file of plan.files) {
+      const allPlannedFiles: Array<{ path: string; size: number; sha256: string }> = [
+        ...plan.files,
+        ...plan.archives.flatMap(a => a.files)
+      ]
+      for (const file of allPlannedFiles) {
         const target = path.join(folder, ...file.path.split('/'))
         if (!target.startsWith(path.join(folder, 'Assets') + path.sep)) throw new GiveUpError('manifest', `Chemin refusé : ${file.path}`)
       }
-      // Plusieurs fichiers a la fois : la carte compte des milliers de petits fichiers, un par un chaque requete
-      // coute un aller-retour reseau et le debit s'effondre.
-      // les plus gros d abord : ils partent tous en parallele des le debut, les petits remplissent les trous (sinon
-      // la fin du telechargement se joue sur un ou deux gros fichiers, a la vitesse d une seule connexion)
-      const todo = plan.files.filter(file => !isStaged(file)).sort((a, b) => b.size - a.size)
-      const rate = this.options.requestsPerSecond ?? Math.min(...new Set(todo.map(file => requestsPerSecondFor(file.url))), Infinity)
+
+      type WorkItem =
+        | { kind: 'file'; key: string; size: number; sha256: string; staticUrl?: string; file: MapManifestFile }
+        | { kind: 'archive'; key: string; size: number; sha256: string; archive: MapManifestArchive }
+
+      const todo: WorkItem[] = [
+        ...plan.files.filter(f => !isFileStaged(f)).map((file): WorkItem => ({ kind: 'file', key: file.path, size: file.size, sha256: file.sha256, staticUrl: file.url, file })),
+        ...plan.archives.filter(a => !isArchiveStaged(a)).map((archive): WorkItem => ({ kind: 'archive', key: archive.key, size: archive.size, sha256: archive.sha256, archive }))
+      ].sort((a, b) => b.size - a.size)
+
+      const urlCache = this.options.r2Signer ? new SignedUrlCache(this.options.r2Signer, this.options.log) : null
+      if (urlCache && todo.length) {
+        // Pre-signer le premier lot pour demarrer immediatement a plein debit
+        await urlCache.prefetch(todo.slice(0, SIGN_BATCH_SIZE).map(item => item.key))
+      }
+
+      const resolveUrl = async (item: WorkItem, forceRefresh = false): Promise<string> => {
+        if (urlCache) {
+          const signed = await urlCache.getUrl(item.key, forceRefresh)
+          return this.options.fileUrl ? this.options.fileUrl(signed) : signed
+        }
+        if (item.kind === 'file' && item.staticUrl) {
+          return this.options.fileUrl ? this.options.fileUrl(item.staticUrl) : item.staticUrl
+        }
+        throw new GiveUpError('manifest', `Pas d’URL pour ${item.key}.`)
+      }
+
+      const rate = this.options.requestsPerSecond ?? (urlCache
+        ? 200
+        : Math.min(...new Set(todo.filter(i => i.kind === 'file' && i.staticUrl).map(i => requestsPerSecondFor((i as { staticUrl: string }).staticUrl))), Infinity))
       const workers = new AbortController()
       const onPause = (): void => workers.abort()
       controller.signal.addEventListener('abort', onPause, { once: true })
       if (controller.signal.aborted) workers.abort()
       const shared: Omit<Transfer, 'onWait'> = {
-        signal: workers.signal, pacer: new RequestPacer(rate, this.retry.baseDelayMs, this.retry.maxDelayMs), lastByteAt: Date.now(),
-        onBytes: bytes => { shared.lastByteAt = Date.now(); done += bytes; progress() }, onLost: lost => { done -= lost }
+        signal: workers.signal,
+        pacer: new RequestPacer(rate, this.retry.baseDelayMs, this.retry.maxDelayMs),
+        lastByteAt: Date.now(),
+        onBytes: bytes => { shared.lastByteAt = Date.now(); done += bytes; progress() },
+        onLost: lost => { done -= lost }
       }
       transfer = shared
       const rounds = new Map<string, number>()
@@ -419,37 +515,57 @@ export class MapService {
       let saving: Promise<void> | null = null
       let saved = Date.now()
       let next = 0
-      // compte a rebours et vitesse a jour meme quand aucun octet n'arrive
       ticker = setInterval(() => progress(), 1_000)
+
       const work = async (id: number): Promise<void> => {
         while (next < todo.length && !workers.signal.aborted) {
-          const file = todo[next++]!
-          const destination = stagedPath(file)
+          const item = todo[next++]!
           const startedAt = Date.now()
-          try {
-            await mkdir(path.dirname(destination), { recursive: true })
-            await this.fetchWithRetry(file, destination, { ...shared, get lastByteAt() { return shared.lastByteAt }, onWait: wait => {
+          const itemTransfer: Transfer = {
+            ...shared,
+            get lastByteAt() { return shared.lastByteAt },
+            onWait: wait => {
               if (wait) waits.set(id, wait); else waits.delete(id)
               progress(true)
-            } })
+            }
+          }
+          try {
+            if (item.kind === 'file') {
+              const destination = stagedPath(item.file.path)
+              await mkdir(path.dirname(destination), { recursive: true })
+              await this.fetchWithRetry(item.key, item.size, item.sha256, destination, force => resolveUrl(item, force), !!urlCache, itemTransfer)
+              stage.files[item.file.path] = { size: item.file.size, sha256: item.file.sha256 }
+            } else {
+              const arcDest = archiveFilePath(item.archive)
+              await mkdir(archivesDir, { recursive: true })
+              await this.fetchWithRetry(item.key, item.size, item.sha256, arcDest, force => resolveUrl(item, force), !!urlCache, itemTransfer)
+              try {
+                await extractTarGzVerified(arcDest, stagingDir, item.archive.files, workers.signal)
+              } catch (extractErr) {
+                await rm(arcDest, { force: true }).catch(() => undefined)
+                if (workers.signal.aborted) return
+                throw new GiveUpError('corrupt', `Archive ${item.key} corrompue : ${String(extractErr)}`)
+              }
+              await rm(arcDest, { force: true }).catch(() => undefined)
+              for (const f of item.archive.files) {
+                stage.files[f.path] = { size: f.size, sha256: f.sha256 }
+              }
+            }
           } catch (error) {
             waits.delete(id)
             if (workers.signal.aborted) return
-            // Les autres fichiers arrivent encore : celui-ci repasse en fin de liste (son .part est garde), rien ne s'arrete.
-            // Plus rien n'arrive du tout, ou disque plein : inutile d'insister sur les milliers de fichiers suivants.
+            if (error instanceof GiveUpError && error.reason === 'auth') {
+              failure = error; workers.abort(); return
+            }
             const alive = shared.lastByteAt > startedAt && Date.now() - shared.lastByteAt < this.retry.maxDelayMs + this.retry.stallMs
             if (!(error instanceof GiveUpError) || !alive) { failure = error; workers.abort(); return }
-            // abime a chaque essai : le retelecharger encore ne changera rien
             if (error.reason === 'corrupt') { failure ??= error; continue }
-            const round = (rounds.get(file.path) ?? 1) + 1
-            rounds.set(file.path, round)
-            if (round <= FILE_ROUNDS) { this.options.log(`Map : ${file.path} remis en fin de liste (passage ${round}/${FILE_ROUNDS}).`); todo.push(file) }
+            const round = (rounds.get(item.key) ?? 1) + 1
+            rounds.set(item.key, round)
+            if (round <= FILE_ROUNDS) { this.options.log(`Map : ${item.key} remis en fin de liste (passage ${round}/${FILE_ROUNDS}).`); todo.push(item) }
             else failure ??= error
             continue
           }
-          stage.files[file.path] = { size: file.size, sha256: file.sha256 }
-          // etat du transit ecrit par paquets (pas a chaque petit fichier) : une coupure ne perd que quelques secondes.
-          // Une ecriture ratee (antivirus qui tient le fichier) n'arrete rien : la suivante la remplace.
           if (!saving && Date.now() - saved >= STAGING_SAVE_MS) saving = writeJson(stagingFile, stage).catch(() => undefined).finally(() => { saved = Date.now(); saving = null })
         }
       }
@@ -465,19 +581,18 @@ export class MapService {
       if (controller.signal.aborted) throw new Error('pause')
       clearInterval(ticker)
 
-      // Tout est la et verifie : bascule de l'ancienne carte vers la nouvelle
+      // Tout est la et verifie : bascule atomique vers le dossier du jeu
       this.set({ status: 'verifying', ...base })
-      for (const file of plan.files) {
-        if (statOf(stagedPath(file))?.size !== file.size) throw new GiveUpError('corrupt', `Fichier manquant avant la bascule : ${file.path}`)
+      for (const file of allPlannedFiles) {
+        if (statOf(stagedPath(file.path))?.size !== file.size) throw new GiveUpError('corrupt', `Fichier manquant avant la bascule : ${file.path}`)
       }
-      for (const file of plan.files) {
+      for (const file of allPlannedFiles) {
         const target = path.join(folder, ...file.path.split('/'))
         await mkdir(path.dirname(target), { recursive: true })
-        await rename(stagedPath(file), target)
+        await rename(stagedPath(file.path), target)
         record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: statOf(target)?.mtime }
       }
-      // Fichiers de l'ancienne version qui n'existent plus dans la nouvelle
-      const wanted = new Set(manifest.files.map(file => file.path))
+      const wanted = new Set(allManifestFiles(manifest).map(file => file.path))
       for (const old of Object.keys(record.files)) {
         if (wanted.has(old)) continue
         const stale = path.join(folder, ...old.split('/'))
@@ -487,7 +602,7 @@ export class MapService {
       record.version = manifest.version
       await this.writeRecord(record)
       await rm(stagingDir, { recursive: true, force: true })
-      this.options.log(`Map ${manifest.version} installée (${plan.files.length} fichier(s)).`)
+      this.options.log(`Map ${manifest.version} installée (${allPlannedFiles.length} fichier(s)).`)
       return this.set({ status: 'ready', ...base })
     } catch (error) {
       if (controller.signal.aborted) return this.set({ status: 'paused', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: 0 })
@@ -498,27 +613,38 @@ export class MapService {
     } finally { clearInterval(ticker); this.abort = null }
   }
 
-  // Un fichier, avec nouveaux essais : coupure -> attente croissante puis reprise au meme octet ; abime -> on recommence
-  private async fetchWithRetry(file: MapManifestFile, destination: string, transfer: Transfer): Promise<void> {
+  private async fetchWithRetry(
+    label: string,
+    size: number,
+    sha256: string,
+    destination: string,
+    getUrl: (forceRefresh: boolean) => Promise<string>,
+    canRefreshUrl: boolean,
+    transfer: Transfer
+  ): Promise<void> {
     const { signal, pacer } = transfer
-    const target = this.options.fileUrl ? { ...file, url: this.options.fileUrl(file.url) } : file
     const began = Date.now()
     let fails = 0
     let corruptFails = 0
+    let signRefreshes = 0
+    let forceRefresh = false
     let best = statOf(`${destination}.part`)?.size ?? 0
     for (;;) {
       let sentAt = 0
       try {
-        await fetchResumable(target, destination, this.retry.stallMs, this.userAgent(), transfer, async () => { sentAt = await pacer.turn(signal) })
+        const url = await getUrl(forceRefresh)
+        forceRefresh = false
+        await fetchResumable({ path: label, size, sha256, url }, destination, this.retry.stallMs, this.userAgent(), transfer, async () => { sentAt = await pacer.turn(signal) })
         return
       } catch (error) {
         if (signal.aborted) throw error
-        if (isDiskFull(error)) throw new DiskFullError(file.size)
+        if (isDiskFull(error)) throw new DiskFullError(size)
+        if (error instanceof GiveUpError) throw error
         if (error instanceof CorruptError) {
           corruptFails++
           best = 0
-          this.options.log(`Map : ${file.path} abîmé (${corruptFails}/${this.retry.corruptAttempts}), retéléchargement.`)
-          if (corruptFails >= this.retry.corruptAttempts) throw new GiveUpError('corrupt', `Le fichier ${file.path} arrive abîmé à chaque fois. Réessaie plus tard.`)
+          this.options.log(`Map : ${label} abîmé (${corruptFails}/${this.retry.corruptAttempts}), retéléchargement.`)
+          if (corruptFails >= this.retry.corruptAttempts) throw new GiveUpError('corrupt', `Le fichier ${label} arrive abîmé à chaque fois. Réessaie plus tard.`)
           continue
         }
         if (error instanceof SlowDownError) {
@@ -527,19 +653,24 @@ export class MapService {
           if (Date.now() - Math.max(began, transfer.lastByteAt) > BUSY_GIVE_UP_MS) throw new GiveUpError('manifest', 'Le serveur de la carte est surchargé. Réessaie dans quelques minutes.')
           continue
         }
-        // Des octets de plus qu'a l'essai precedent : la connexion marche, le compteur d'echecs repart de zero
-        const size = statOf(`${destination}.part`)?.size ?? 0
-        if (size > best) { best = size; fails = 0 }
+        // Lien R2 signe expire (HTTP 403) : on le renouvelle immediatement et on reprend au meme octet
+        if (error instanceof HttpError && error.status === 403 && canRefreshUrl && signRefreshes < MAX_SIGN_REFRESHES_PER_ITEM) {
+          signRefreshes++
+          forceRefresh = true
+          this.options.log(`Map : lien expiré sur ${label} (HTTP 403), renouvellement (${signRefreshes}/${MAX_SIGN_REFRESHES_PER_ITEM}).`)
+          continue
+        }
+        const curSize = statOf(`${destination}.part`)?.size ?? 0
+        if (curSize > best) { best = curSize; fails = 0 }
         fails++
         const http = error instanceof HttpError ? error : null
-        // reponse definitive (404...) : quelques essais suffisent
         const attempts = http && !isTransient(http.status) ? Math.min(3, this.retry.attempts) : this.retry.attempts
         if (fails >= attempts) {
-          this.options.log(`Map : ${file.path} abandonné après ${fails} essais (${String(error)}).`)
+          this.options.log(`Map : ${label} abandonné après ${fails} essais (${String(error)}).`)
           throw http ? new GiveUpError('manifest', `Le serveur de la carte ne répond pas correctement (HTTP ${http.status}).`) : new GiveUpError('network', 'Vérifie ta connexion internet.')
         }
         const delay = backoffMs(fails, this.retry.baseDelayMs, this.retry.maxDelayMs, http?.waitMs ?? null)
-        this.options.log(`Map : essai raté sur ${file.path} (${String(error)}), nouvel essai ${fails + 1}/${attempts} dans ${Math.round(delay / 1000)} s.`)
+        this.options.log(`Map : essai raté sur ${label} (${String(error)}), nouvel essai ${fails + 1}/${attempts} dans ${Math.round(delay / 1000)} s.`)
         transfer.onWait({ until: Date.now() + delay, reason: http ? 'busy' : 'network' })
         await sleep(delay, signal)
         transfer.onWait(undefined)
@@ -548,7 +679,6 @@ export class MapService {
   }
 }
 
-// Erreurs HTTP qui passent d'elles-memes : 403 (r2.dev filtre parfois), 408, 425, 429 et 5xx
 function isTransient(status: number): boolean { return [403, 408, 425, 429].includes(status) || status >= 500 }
 
 function retryAfterOf(value: string | null | undefined): number | null {
@@ -559,7 +689,6 @@ function retryAfterOf(value: string | null | undefined): number | null {
 type DiskStat = { size: number; mtime: number }
 const STAT_CONCURRENCY = 64
 
-// Taille + date de chaque fichier (chemins relatifs au dossier du jeu), lues en parallele ; null = absent
 async function statAll(folder: string, files: string[]): Promise<Map<string, DiskStat | null>> {
   const out = new Map<string, DiskStat | null>()
   let next = 0
@@ -576,7 +705,6 @@ function statOf(file: string): DiskStat | null {
   try { const s = statSync(file); return { size: s.size, mtime: Math.round(s.mtimeMs) } } catch { return null }
 }
 
-// Dossiers laisses vides par les fichiers deplaces, du plus profond au plus haut ; un dossier qui contient autre chose reste
 async function removeEmptyFolders(root: string, files: string[]): Promise<void> {
   const folders = new Set<string>()
   for (const file of files) for (let dir = path.posix.dirname(file); dir !== '.' && dir !== '/' && !dir.includes('..'); dir = path.posix.dirname(dir)) folders.add(dir)
@@ -604,7 +732,6 @@ async function writeJson(file: string, data: unknown): Promise<void> {
   await rename(`${file}.tmp`, file)
 }
 
-// Sha256 de ce qui est deja dans le .part (pour reprendre sans tout relire depuis internet)
 async function hashOf(file: string): Promise<ReturnType<typeof createHash>> {
   const hash = createHash('sha256')
   await new Promise<void>((resolve, reject) => {
@@ -613,16 +740,19 @@ async function hashOf(file: string): Promise<ReturnType<typeof createHash>> {
   return hash
 }
 
-// Telecharge url dans destination.part, en reprenant au dernier octet recu (Range), puis verifie taille et sha256.
-// onLost(n) : octets deja comptes mais perdus (fichier abime efface, ou serveur qui ignore la reprise).
-// turn() : attend le tour de ce fichier (cadence commune) juste avant d'ouvrir la connexion.
-async function fetchResumable(file: MapManifestFile, destination: string, stallMs: number, userAgent: string, transfer: Transfer, turn: () => Promise<void>): Promise<void> {
+async function fetchResumable(
+  file: { path: string; size: number; sha256: string; url: string },
+  destination: string,
+  stallMs: number,
+  userAgent: string,
+  transfer: Transfer,
+  turn: () => Promise<void>
+): Promise<void> {
   const { signal, pacer, onBytes, onLost } = transfer
   const part = `${destination}.part`
   let existing = statOf(part)?.size ?? 0
   if (existing > file.size) { await rm(part, { force: true }); onLost(existing); existing = 0 }
 
-  // Connexion de cet essai : coupee par la pause du joueur, ou si plus rien n'arrive pendant stallMs
   const attempt = new AbortController()
   const onAbort = (): void => attempt.abort()
   signal.addEventListener('abort', onAbort, { once: true })
@@ -637,13 +767,10 @@ async function fetchResumable(file: MapManifestFile, destination: string, stallM
 
   try {
     if (existing === file.size) {
-      // Tout est deja dans le .part (coupure juste avant la verification) : on verifie directement
       if ((await hashOf(part)).digest('hex') !== file.sha256) await corrupt('Fichier corrompu (sha256 différent).')
       await rename(part, destination)
       return
     }
-    // Debut deja recu relu AVANT d'ouvrir la connexion : relire 2 Go sur un disque lent depasse stallMs, l'essai etait
-    // alors coupe comme « connexion figee », a chaque reprise
     const partial = existing > 0 ? await hashOf(part) : null
     await turn()
     arm()
@@ -653,14 +780,11 @@ async function fetchResumable(file: MapManifestFile, destination: string, stallM
       const status = response.statusCode ?? 0
       if (status !== 200) {
         const wait = retryAfterOf(response.headers['retry-after'])
-        // page d'erreur lue jusqu'au bout (quelques octets) : la connexion reste ouverte pour l'essai suivant
         response.on('error', () => undefined).setTimeout(5_000, () => response.destroy()).resume()
         if (status === 429) throw new SlowDownError(wait)
-        // reprise refusee (fichier change sur le serveur) : on repart de zero
         if (status === 416) { await rm(part, { force: true }); onLost(existing) }
         throw new HttpError(status, wait)
       }
-      // le serveur renvoie le fichier entier : ce qu'on avait deja ne compte plus
       if (existing > 0) { onLost(existing); existing = 0 }
     }
 
@@ -684,7 +808,6 @@ async function fetchResumable(file: MapManifestFile, destination: string, stallM
         onBytes(value.byteLength)
       }
     } finally {
-      // toujours liberer la connexion (fichier trop gros, erreur disque...) : jamais de reponse laissee a moitie lue
       if (!response.complete) response.destroy()
       await new Promise<void>(resolve => out.end(() => resolve()))
     }
@@ -698,9 +821,6 @@ async function fetchResumable(file: MapManifestFile, destination: string, stallM
   }
 }
 
-// Client HTTP classique de Node (et non fetch/undici) pour les fichiers de la carte : sous Electron, undici plante
-// le launcher (« assert(!this.paused) ») quand le serveur ferme une connexion pendant qu'on attend le disque.
-// Connexions reutilisees (keep-alive) ; la coupure (pause, connexion figee) passe par signal.
 const AGENTS = { http: new http.Agent({ keepAlive: true, maxSockets: 32 }), https: new https.Agent({ keepAlive: true, maxSockets: 32 }) }
 
 function httpGet(url: string, headers: Record<string, string>, signal: AbortSignal, redirects = 3): Promise<IncomingMessage> {

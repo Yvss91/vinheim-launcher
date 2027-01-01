@@ -112,10 +112,10 @@ export function playerGate(state: ProfileState, mapInstalled: boolean, wl: Pick<
   return p.application === 'submitted' || p.application === 'under_review' ? 'wait' : 'apply'
 }
 
-/** La carte (plusieurs Go) attend que l'ecrit soit valide ; une carte deja installee se met toujours a jour. */
+/** R2 ferme : seuls les joueurs whitelistés (gate === 'open') peuvent telecharger la map et le pack. */
 export const mapAllowed = (state: ProfileState, mapInstalled: boolean): boolean => {
   const gate = playerGate(state, mapInstalled)
-  return mapInstalled || gate === 'open' || gate === 'oral'
+  return mapInstalled || gate === 'open'
 }
 
 /** Carte presente sur le PC, meme ancienne. Tant qu'on ne sait pas (verification en cours), on ne bloque rien. */

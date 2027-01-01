@@ -39,7 +39,7 @@ describe('acces du joueur', () => {
   it('la carte attend l’ecrit, sauf si elle est deja la', () => {
     expect(mapAllowed(linked(), false)).toBe(false)
     expect(mapAllowed(linked({ application: 'submitted' }), false)).toBe(false)
-    expect(mapAllowed(linked({ application: 'written_ok' }), false)).toBe(true)
+    expect(mapAllowed(linked({ application: 'written_ok' }), false)).toBe(false)
     expect(mapAllowed(linked({ whitelisted: true }), false)).toBe(true)
     expect(mapAllowed(linked(), true)).toBe(true)
     expect(isMapInstalled({ status: 'missing', installed: null } as MapState)).toBe(false)

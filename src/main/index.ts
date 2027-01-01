@@ -2,8 +2,9 @@ import { app, BrowserWindow, ipcMain, safeStorage, session, shell } from 'electr
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
+import { z } from 'zod'
 import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_URL, IPC, LINKS, type GameDetection, type MapState, type NanosState, type NewsEvent, type NewsItem, type ProfileState, type ResolvedServer, type ServerStatus, type UpdateState } from '../shared/contracts'
-import { isMapInstalled, mapAllowed } from '../shared/pages'
+import { mapAllowed } from '../shared/pages'
 import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
 import { AccountService } from './services/AccountService'
 import { BoostService, type BoostResult } from './services/BoostService'
@@ -35,15 +36,6 @@ let mainWindow: BrowserWindow | null = null
 // sur une fenetre « JavaScript error » ; le telechargement de la carte a ses propres nouveaux essais.
 process.on('uncaughtException', error => { void logger.write('error', `Erreur inattendue : ${error?.stack ?? String(error)}`) })
 
-const map = new MapService({
-  manifestUrl: process.env.VINHEIM_MAP_MANIFEST_URL || DEFAULT_MAP_MANIFEST_URL,
-  // VINHEIM_GAME_FOLDER (dev seulement) : dossier de test a la place de celui de nanos world
-  gameFolder: () => (!app.isPackaged && process.env.VINHEIM_GAME_FOLDER) || gameLauncher.installFolder(),
-  stateFile: path.join(app.getPath('userData'), 'map-state.json'),
-  emit: state => { mainWindow?.webContents.send(IPC.mapChanged, state); onMapState(state) },
-  log: message => void logger.write('info', message),
-  userAgent: `VinheimLauncher/${app.getVersion()}`
-})
 // Jeton du compte : chiffre par Windows (safeStorage) dans le dossier du launcher, jamais en clair
 const tokenFile = path.join(app.getPath('userData'), 'account.bin')
 const account = new AccountService({
@@ -58,6 +50,33 @@ const account = new AccountService({
   },
   openUrl: url => shell.openExternal(url),
   log: message => void logger.write('warning', message)
+})
+const r2ManifestSchema = z.object({ url: z.string().url(), expiresAt: z.string() })
+const r2SignSchema = z.object({ expiresAt: z.string(), urls: z.record(z.string(), z.string().url()) })
+// R2 ferme : le launcher demande ses liens temporaires au site (sauf surcharge dev VINHEIM_MAP_MANIFEST_URL)
+const r2Signer = process.env.VINHEIM_MAP_MANIFEST_URL ? undefined : {
+  manifestUrl: async () => {
+    const res = await account.authed('/api/launcher/r2/manifest', data => r2ManifestSchema.parse(data))
+    return res.ok ? { ok: true as const, ...res.data } : res
+  },
+  signKeys: async (keys: string[]) => {
+    const res = await account.authed('/api/launcher/r2/sign', data => r2SignSchema.parse(data), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keys })
+    })
+    return res.ok ? { ok: true as const, ...res.data } : res
+  }
+}
+const map = new MapService({
+  manifestUrl: process.env.VINHEIM_MAP_MANIFEST_URL || DEFAULT_MAP_MANIFEST_URL,
+  r2Signer,
+  // VINHEIM_GAME_FOLDER (dev seulement) : dossier de test a la place de celui de nanos world
+  gameFolder: () => (!app.isPackaged && process.env.VINHEIM_GAME_FOLDER) || gameLauncher.installFolder(),
+  stateFile: path.join(app.getPath('userData'), 'map-state.json'),
+  emit: state => { mainWindow?.webContents.send(IPC.mapChanged, state); onMapState(state) },
+  log: message => void logger.write('info', message),
+  userAgent: `VinheimLauncher/${app.getVersion()}`
 })
 const updater = new LauncherUpdateService(state => mainWindow?.webContents.send(IPC.updateChanged, state), message => void logger.write('warning', message))
 
@@ -305,22 +324,23 @@ function registerIpc(): void {
   })
 }
 
-// Au demarrage : la carte se met a jour toute seule (premiere installation comprise), JOUER reste grise jusque-la
+// Au demarrage : la carte se met a jour toute seule pour les joueurs whitelistés
 async function startMap(): Promise<void> {
   if (preview) return
-  const [state, profile] = await Promise.all([map.check(), account.current()])
+  const profile = await account.current()
+  if (!mapAllowed(profile, false)) { mapHeld = true; return }
+  const state = await map.check()
   if (state.status !== 'missing' && state.status !== 'outdated') return
-  // Nouveau venu : la carte (plusieurs Go) attend que son ecrit soit valide. Une carte deja installee se met a jour.
-  if (!mapAllowed(profile, isMapInstalled(state))) { mapHeld = true; return }
   void map.download()
 }
 
-// Carte retenue au demarrage : elle part des que le profil le permet (relu par la fenetre)
+// Carte retenue au demarrage : elle part des que le profil est whiteliste
 let mapHeld = false
 async function releaseMap(profile: ProfileState): Promise<void> {
   if (!mapAllowed(profile, false)) return
   mapHeld = false
-  void map.download()
+  const state = await map.check()
+  if (state.status === 'missing' || state.status === 'outdated') void map.download()
 }
 
 app.whenReady().then(() => {
