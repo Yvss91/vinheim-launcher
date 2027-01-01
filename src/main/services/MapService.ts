@@ -79,49 +79,48 @@ type Transfer = {
 }
 
 // Cache de liens R2 signes avec renouvellement automatique par lots avant expiration ou sur HTTP 403.
+// Chaque demande au site est completee jusqu'a SIGN_BATCH_SIZE avec les fichiers suivants de la liste : sans cela, chaque
+// petit fichier coute une demande, et le site refuse au-dela d'un certain nombre par minute (HTTP 429, « Serveur tres demande »).
 class SignedUrlCache {
   private readonly urls = new Map<string, { url: string; expiresAt: number }>()
   private pendingKeys = new Set<string>()
   private inflight: Promise<void> | null = null
 
-  constructor(private readonly signer: R2Signer, private readonly log: (m: string) => void) {}
+  constructor(private readonly signer: R2Signer, private readonly log: (m: string) => void, private readonly upcoming: (max: number) => string[]) {}
 
-  async prefetch(keys: string[]): Promise<void> {
-    for (let i = 0; i < keys.length; i += SIGN_BATCH_SIZE) {
-      await this.signBatch(keys.slice(i, i + SIGN_BATCH_SIZE))
-    }
+  private fresh(key: string): boolean {
+    const entry = this.urls.get(key)
+    return !!entry && entry.expiresAt - Date.now() > SIGN_REFRESH_MARGIN_MS
   }
 
+  async prefetch(): Promise<void> { await this.signBatch([]) }
+
   async getUrl(key: string, forceRefresh = false): Promise<string> {
-    const entry = this.urls.get(key)
-    if (!forceRefresh && entry && entry.expiresAt - Date.now() > SIGN_REFRESH_MARGIN_MS) {
-      return entry.url
+    if (forceRefresh) this.urls.delete(key)
+    else if (this.fresh(key)) return this.urls.get(key)!.url
+    // Une demande a la fois ; si elle se terminait juste a cet instant, la cle part dans la suivante
+    for (let attempt = 0; attempt < 3; attempt++) {
+      this.pendingKeys.add(key)
+      this.inflight ??= this.flush().finally(() => { this.inflight = null })
+      await this.inflight
+      const entry = this.urls.get(key)
+      if (entry) return entry.url
     }
-    this.pendingKeys.add(key)
-    if (!this.inflight) {
-      this.inflight = this.flush().finally(() => { this.inflight = null })
-    }
-    await this.inflight
-    const refreshed = this.urls.get(key)
-    if (!refreshed) {
-      // Une autre requete etait en vol : relancer pour cette cle
-      await this.signBatch([key])
-      const retry = this.urls.get(key)
-      if (!retry) throw new GiveUpError('manifest', `Lien introuvable pour ${key}.`)
-      return retry.url
-    }
-    return refreshed.url
+    throw new GiveUpError('manifest', `Lien introuvable pour ${key}.`)
   }
 
   private async flush(): Promise<void> {
     while (this.pendingKeys.size > 0) {
       const batch = [...this.pendingKeys].slice(0, SIGN_BATCH_SIZE)
       for (const k of batch) this.pendingKeys.delete(k)
-      await this.signBatch(batch)
+      // Deja obtenues par le paquet precedent : rien a redemander
+      const missing = batch.filter(k => !this.fresh(k))
+      if (missing.length) await this.signBatch(missing)
     }
   }
 
-  private async signBatch(batch: string[]): Promise<void> {
+  private async signBatch(wanted: string[]): Promise<void> {
+    const batch = [...new Set([...wanted, ...this.upcoming(SIGN_BATCH_SIZE).filter(key => !this.fresh(key))])].slice(0, SIGN_BATCH_SIZE)
     if (!batch.length) return
     const res = await this.signer.signKeys(batch)
     if (!res.ok) {
@@ -478,10 +477,13 @@ export class MapService {
         ...plan.archives.filter(a => !isArchiveStaged(a)).map((archive): WorkItem => ({ kind: 'archive', key: archive.key, size: archive.size, sha256: archive.sha256, archive }))
       ].sort((a, b) => b.size - a.size)
 
-      const urlCache = this.options.r2Signer ? new SignedUrlCache(this.options.r2Signer, this.options.log) : null
+      let next = 0
+      // Fichiers suivants de la liste, avec ceux que les autres telechargements viennent de prendre et n'ont pas encore demandes
+      const upcoming = (max: number): string[] => todo.slice(Math.max(0, next - DOWNLOAD_CONCURRENCY), next + max).map(item => item.key)
+      const urlCache = this.options.r2Signer ? new SignedUrlCache(this.options.r2Signer, this.options.log, upcoming) : null
       if (urlCache && todo.length) {
         // Pre-signer le premier lot pour demarrer immediatement a plein debit
-        await urlCache.prefetch(todo.slice(0, SIGN_BATCH_SIZE).map(item => item.key))
+        await urlCache.prefetch()
       }
 
       const resolveUrl = async (item: WorkItem, forceRefresh = false): Promise<string> => {
@@ -514,7 +516,6 @@ export class MapService {
       let failure: unknown = null
       let saving: Promise<void> | null = null
       let saved = Date.now()
-      let next = 0
       ticker = setInterval(() => progress(), 1_000)
 
       const work = async (id: number): Promise<void> => {
