@@ -211,6 +211,32 @@ describe('R2 ferme : liens signes, renouvellement et archives .tar.gz', () => {
     expect(sha(await readFile(path.join(dir, 'game', 'Server', 'Assets', 'vinland-sword-shield-anims', 'Big', 'a.uexp')))).toBe(sha(payload))
   })
 
+  it('demande les liens par gros paquets, meme pour des milliers de petits fichiers', async () => {
+    await setup()
+    const files = Array.from({ length: 1000 }, (_, i) => ({ path: `Assets/vinheim-map/Petits/f${i}.uasset`, data: Buffer.from(`petit fichier ${i}`) }))
+    const manifest = { version: '2027-01-01', files: files.map(f => ({ path: f.path, size: f.data.length, sha256: sha(f.data) })) }
+    objects.set('manifest.json', Buffer.from(JSON.stringify(manifest)))
+    for (const f of files) objects.set(f.path, f.data)
+    const good = makeSigner()
+    const sizes: number[] = []
+    const states: MapState[] = []
+    const map = new MapService({
+      manifestUrl: '',
+      r2Signer: makeSigner({ signKeys: async keys => { sizes.push(keys.length); return good.signKeys(keys) } }),
+      gameFolder: () => path.join(dir, 'game'),
+      stateFile: path.join(dir, 'map-state.json'),
+      emit: state => { states.push(state) },
+      log: () => undefined,
+      requestsPerSecond: 5000,
+      freeSpace: async () => null
+    })
+    expect((await map.check()).status).toBe('missing')
+    expect((await map.download()).status).toBe('ready')
+    expect(sizes.length, sizes.join(',')).toBeLessThanOrEqual(4)
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(400)
+    expect(states.some(s => s.status === 'downloading' && s.retryReason === 'busy')).toBe(false)
+  })
+
   it('refuse proprement (reason=auth) si le joueur n est pas whiteliste', async () => {
     await setup()
     const map = new MapService({
