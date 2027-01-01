@@ -31,13 +31,14 @@ export type UpdateState =
   | { status: 'ready'; version: string }
   | { status: 'error'; message: string }
 
-// Map de Vinheim (Cloudflare) : manifeste normalise par shared/map.ts, etat suivi par MapService
-export type MapManifestFile = { path: string; size: number; sha256: string; url: string }
-export type MapManifest = { version: string; name: string; files: MapManifestFile[] }
+// Map et pack de Vinheim (Cloudflare R2) : manifeste normalise par shared/map.ts, etat suivi par MapService
+export type MapManifestFile = { path: string; size: number; sha256: string; url?: string }
+export type MapManifestArchive = { key: string; size: number; sha256: string; files: Array<{ path: string; size: number; sha256: string }> }
+export type MapManifest = { version: string; name: string; files: MapManifestFile[]; archives: MapManifestArchive[] }
 // disabled = aucun manifeste configure (le bouton passe directement a Jouer)
 // Cause d'un echec de la map, pour dire au joueur quoi faire (network = connexion, disk = disque plein, nogame =
-// nanos absent, manifest = serveur de la map, corrupt = fichier abime plusieurs fois de suite)
-export type MapProblem = 'network' | 'disk' | 'nogame' | 'manifest' | 'corrupt'
+// nanos absent, manifest = serveur de la map, corrupt = fichier abime plusieurs fois de suite, auth = compte non whiteliste)
+export type MapProblem = 'network' | 'disk' | 'nogame' | 'manifest' | 'corrupt' | 'auth'
 // Pourquoi plus rien n'arrive : busy = le serveur de la carte refuse ou sature, network = connexion perdue
 export type MapRetryReason = 'busy' | 'network'
 export type MapState =
