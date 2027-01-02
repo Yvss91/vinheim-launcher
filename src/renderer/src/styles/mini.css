@@ -706,6 +706,13 @@ button:disabled {
 }
 
 /* Rangee basse : Carrousel A la une + Dernier patch */
+/* Question du partage de la config PC, posee sur la scene de l'Accueil */
+.v9-share { position: absolute; top: 74px; right: 30px; width: 340px; z-index: 5; padding: 14px 16px; border-radius: 10px; background: var(--card); border: 1px solid var(--line-hi); font-size: 12.5px; line-height: 1.45; color: var(--soft); }
+.v9-share b { font-size: 14.5px; color: var(--text); }
+.v9-share p { margin: 5px 0 11px; }
+.v9-share div { display: flex; gap: 8px; }
+.v9-share .btn { flex: 1; }
+
 .v9-bottom {
   display: grid;
   grid-template-columns: minmax(0, 1.52fr) minmax(0, 1fr);

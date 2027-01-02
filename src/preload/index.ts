@@ -13,6 +13,7 @@ const api: VinheimDesktopApi = {
     launch: () => ipcRenderer.invoke(IPC.gameLaunch)
   },
   boost: { state: () => ipcRenderer.invoke(IPC.boostState), set: on => ipcRenderer.invoke(IPC.boostSet, on) },
+  diag: { state: () => ipcRenderer.invoke(IPC.diagState), set: on => ipcRenderer.invoke(IPC.diagSet, on) },
   links: { open: url => ipcRenderer.invoke(IPC.openExternal, url), community: () => ipcRenderer.invoke(IPC.linksCommunity) },
   update: {
     state: () => ipcRenderer.invoke(IPC.updateState),

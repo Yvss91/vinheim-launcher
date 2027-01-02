@@ -11,6 +11,7 @@ export type NanosState = { status: 'ok' | 'branch' | 'updating' | 'unknown'; ste
 export type UpdateChannel = 'stable' | 'dev'
 // Serveur vise par Jouer : main = serveur principal, dev = serveur de test (meme machine, autres ports)
 export type ServerChoice = 'main' | 'dev'
+export type ShareDiag = 'ask' | 'yes' | 'no'
 export type LauncherSettings = {
   closeOnLaunch: boolean
   launchAtStartup: boolean
@@ -20,6 +21,8 @@ export type LauncherSettings = {
   autoUpdateMap: boolean
   // Baisser les reglages graphiques de nanos world avant le lancement (BoostService)
   boostFps: boolean
+  // Config PC et journaux du jeu envoyes au site (DiagService) : rien ne part sans un oui du joueur
+  shareDiag: ShareDiag
   language: 'fr'
   theme: 'vinheim'
 }
@@ -103,6 +106,8 @@ export const IPC = {
   gameLaunch: 'game:launch',
   boostState: 'boost:state',
   boostSet: 'boost:set',
+  diagState: 'diag:state',
+  diagSet: 'diag:set',
   openExternal: 'link:open',
   updateState: 'update:state',
   updateInstall: 'update:install',
@@ -201,6 +206,8 @@ export type VinheimDesktopApi = {
   game: { detect(): Promise<GameDetection>; install(): Promise<void>; launch(): Promise<LaunchResult> }
   // Boost FPS : allume ou non ; set rend la phrase a montrer au joueur
   boost: { state(): Promise<boolean>; set(on: boolean): Promise<LaunchResult> }
+  // Config PC et journaux : choix du joueur ; refuser efface ce qui a deja ete envoye
+  diag: { state(): Promise<ShareDiag>; set(on: boolean): Promise<SiteReply<ShareDiag>> }
   // community : liens des boutons Aide (salon d'aide, sinon l'invitation Discord) et Actualites (le site)
   links: { open(url: string): Promise<void>; community(): Promise<{ discord: string; help: string; site: string }> }
   // Mise a jour automatique du launcher (electron-updater) : etat, installation, evenement de changement

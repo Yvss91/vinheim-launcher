@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, safeStorage, screen, session, shell } from 'electron'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -7,7 +7,8 @@ import { CONNECT_ARGS, DEFAULT_HELP_URL, DEFAULT_SITE_URL, DEFAULT_MAP_MANIFEST_
 import { mapAllowed } from '../shared/pages'
 import { isAllowedExternalUrl, resolveGameServer } from '../shared/validation'
 import { AccountService } from './services/AccountService'
-import { BoostService, type BoostResult } from './services/BoostService'
+import { BoostService, isGameRunning, type BoostResult } from './services/BoostService'
+import { DiagService, readSpecs } from './services/DiagService'
 import { CommunityService } from './services/CommunityService'
 import { GameLauncherService } from './services/GameLauncherService'
 import { LauncherUpdateService } from './services/LauncherUpdateService'
@@ -49,6 +50,19 @@ const account = new AccountService({
     }
   },
   openUrl: url => shell.openExternal(url),
+  log: message => void logger.write('warning', message)
+})
+// Config PC et journaux du jeu, seulement si le joueur a accepte (carte de l'Accueil, page Aide)
+const diag = new DiagService({
+  enabled: async () => (await settings.get()).shareDiag === 'yes',
+  send: (path, init) => account.authed(path, () => null, init),
+  gameRunning: isGameRunning,
+  specs: () => {
+    const display = screen.getPrimaryDisplay()
+    return readSpecs(gameLauncher.installFolder(), { width: Math.round(display.size.width * display.scaleFactor), height: Math.round(display.size.height * display.scaleFactor), hz: Math.round(display.displayFrequency) })
+  },
+  stateFile: path.join(app.getPath('userData'), 'diag.json'),
+  version: app.getVersion(),
   log: message => void logger.write('warning', message)
 })
 const r2ManifestSchema = z.object({ url: z.string().url(), expiresAt: z.string() })
@@ -286,6 +300,16 @@ function registerIpc(): void {
     const result = await syncBoost(on)
     return { success: result === 'applied', message: (on ? 'Boost FPS activé : image moins belle, jeu plus fluide.' : 'Boost FPS coupé : tes réglages sont remis.') + BOOST_NOTE[result] }
   })
+  ipcMain.handle(IPC.diagState, async () => preview ? (process.env.VINHEIM_DIAG ?? 'yes') : (await settings.get()).shareDiag)
+  ipcMain.handle(IPC.diagSet, async (_event, raw: unknown) => {
+    const before = (await settings.get()).shareDiag
+    const next = raw === true ? 'yes' as const : 'no' as const
+    await settings.save({ ...await settings.get(), shareDiag: next })
+    if (next === 'yes') { void diag.sync(); return { ok: true, data: next } }
+    if (before !== 'yes') return { ok: true, data: next }
+    const reply = await diag.forget()
+    return reply.ok ? { ok: true, data: next } : reply
+  })
   ipcMain.handle(IPC.openExternal, (_event, raw: unknown) => {
     if (typeof raw !== 'string' || !allowedLink(raw)) throw new Error('Lien refusé.')
     return shell.openExternal(raw)
@@ -346,7 +370,7 @@ async function releaseMap(profile: ProfileState): Promise<void> {
 app.whenReady().then(() => {
   // Seule autorisation accordee a la fenetre : le micro, pour le test de la whitelist
   session.defaultSession.setPermissionRequestHandler((_contents, permission, allow, details) => allow(permission === 'media' && !('mediaTypes' in details && details.mediaTypes?.includes('video'))))
-  registerIpc(); createWindow(); updater.start(); void startMap(); void logger.write('info', 'Vinheim (mini launcher) démarré.')
+  registerIpc(); createWindow(); updater.start(); void startMap(); if (!preview) diag.start(); void logger.write('info', 'Vinheim (mini launcher) démarré.')
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })

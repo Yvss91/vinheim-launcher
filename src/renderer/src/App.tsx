@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AdmissionState, GameDetection, MapState, NanosState, NewsEvent, NewsItem, PlayerSpace, ProfileState, ServerStatus, ShopState, SiteContent, UpdateState } from '../../shared/contracts'
+import type { AdmissionState, GameDetection, MapState, NanosState, NewsEvent, NewsItem, PlayerSpace, ProfileState, ServerStatus, ShareDiag, ShopState, SiteContent, UpdateState } from '../../shared/contracts'
 import { BUNDLED_CONTENT, currentStep, isMapInstalled, isPatch, parsePatch, payPhase, playerGate, wlSteps } from '../../shared/pages'
 import { computeView, launcherUpdateView, mapLine } from '../../shared/status'
 import logo from './assets/vinheim-logo-officiel.png'
@@ -53,6 +53,8 @@ export default function App(): React.JSX.Element {
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [boost, setBoost] = useState<boolean | null>(null)
+  const [share, setShare] = useState<ShareDiag | null>(null)
+  const [shareNote, setShareNote] = useState('')
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [profile, setProfile] = useState<ProfileState>({ status: 'none', offline: true })
   const [news, setNews] = useState<NewsItem[]>([])
@@ -86,6 +88,7 @@ export default function App(): React.JSX.Element {
     void api.update.state().then(setUpdate)
     void api.map.state().then(setMap)
     void api.boost.state().then(setBoost)
+    void api.diag.state().then(setShare)
     void refreshGame(); void refreshSteam(); void refreshServer(); void refreshProfile(); void refreshNews(); void refreshNanos()
     void api.content.get().then(setContent).catch(() => undefined)
     void api.links.community().then(setLinks).catch(() => setLinks(null))
@@ -225,6 +228,12 @@ export default function App(): React.JSX.Element {
     void api.boost.set(!boost).then(() => setBoost(!boost)).finally(() => setBusy(false))
   }
 
+  // Config PC et journaux du jeu : le choix est pose une fois, et se change dans Aide
+  const chooseShare = (on: boolean): void => {
+    setShare(on ? 'yes' : 'no'); setShareNote('')
+    void api.diag.set(on).then(reply => { if (!reply.ok) setShareNote('Arrêté. Effacement à refaire : réactive puis coupe.') })
+  }
+
   // Raccourcis de l'Accueil : Entree = bouton principal, V = verifier les fichiers
   const keys = useRef({ main: onMain, verify, mainDisabled, page })
   keys.current = { main: onMain, verify, mainDisabled, page }
@@ -306,6 +315,7 @@ export default function App(): React.JSX.Element {
     { name: 'Carte de Vinheim', ok: mapOk || gate !== 'open', line: gate === 'login' || gate === 'apply' || gate === 'wait' ? 'Se télécharge après ton écrit' : map.status === 'ready' ? mapVer || 'Vérifiée' : map.status === 'checking' ? 'Vérification…' : view.phase === 'update' ? view.line : view.phase === 'problem' ? view.title : 'À télécharger', action: canVerify ? { label: 'Revérifier', run: verify } : map.status === 'error' ? { label: 'Réessayer', run: () => void api.map.download() } : undefined },
     { name: 'Serveur', ok: !server || server.online, line: !server ? 'Connexion…' : server.online ? `En ligne${server.latency ? `, ${server.latency} ms` : ''}` : 'Hors ligne' },
     { name: 'Compte', ok: linked && profile.profile.steamLinked, line: linked ? (profile.profile.steamLinked ? 'Discord et Steam reliés' : 'Steam à relier') : 'Discord à relier', action: linked && profile.profile.steamLinked ? undefined : { label: 'Relier', run: () => goTo('me') } },
+    { name: 'Config PC et logs du jeu', ok: true, line: shareNote || (share === 'yes' ? 'Partagés avec l’équipe' : 'Non partagés'), action: linked ? { label: share === 'yes' ? 'Arrêter' : 'Partager', run: () => chooseShare(share !== 'yes') } : undefined },
     { name: 'Launcher', ok: true, line: `v${__APP_VERSION__}${upd ? ', mise à jour en cours' : ', à jour'}` }
   ]
 
@@ -457,6 +467,15 @@ export default function App(): React.JSX.Element {
             />
             <div className="v9-stage-vign" />
           </section>
+
+          {/* Question posee une seule fois : rien ne part avant un oui (modifiable dans Aide) */}
+          {linked && gate === 'open' && share === 'ask' && (
+            <section className="v9-share" aria-label="Partage de la config PC">
+              <b>Aider à rendre le jeu plus fluide ?</b>
+              <p>Ton matériel, tes réglages graphiques et tes logs de jeu sur Vinheim sont envoyés à l’équipe, liés à ton compte Steam et gardés 90 jours. Tu peux arrêter et tout effacer dans Aide.</p>
+              <div><button type="button" className="btn sm" onClick={() => chooseShare(true)}>Accepter</button><button type="button" className="btn g sm" onClick={() => chooseShare(false)}>Refuser</button></div>
+            </section>
+          )}
 
           {/* Barre centrale de lancement & progression */}
           <section className="v9-action" aria-live="polite">

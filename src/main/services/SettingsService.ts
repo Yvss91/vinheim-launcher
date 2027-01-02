@@ -26,6 +26,7 @@ const defaults = (): LauncherSettings => ({
   gameServer: 'main',
   autoUpdateMap: true,
   boostFps: false,
+  shareDiag: 'ask',
   language: 'fr',
   theme: 'vinheim'
 })
