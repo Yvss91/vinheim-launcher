@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createGunzip } from 'node:zlib'
 import { safeRelativePath } from '../../shared/map'
@@ -9,6 +9,11 @@ import { safeRelativePath } from '../../shared/map'
 // - aucune dependance externe ni appel shell ;
 // - chaque chemin est verifie par safeRelativePath (uniquement Assets/..., jamais de traversee ..) ;
 // - chaque fichier extrait est controle (taille + sha256) contre la liste attendue du manifeste.
+
+// Une archive du pack contient des milliers de petits fichiers. Les ecrire l'un apres l'autre coute plus cher que de les
+// telecharger : ceux-ci sont lus et verifies en memoire, puis ecrits a plusieurs pendant que la lecture continue.
+const SMALL_ENTRY = 1024 * 1024
+const WRITE_CONCURRENCY = 16
 
 export type ExpectedArchiveFile = { path: string; size: number; sha256: string }
 
@@ -48,7 +53,8 @@ export async function extractTarGzVerified(
   archiveFile: string,
   stagingDir: string,
   expected: ExpectedArchiveFile[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onFile?: () => void
 ): Promise<void> {
   const expectedMap = new Map(expected.map(f => [f.path, f]))
   const verified = new Set<string>()
@@ -76,6 +82,25 @@ export async function extractTarGzVerified(
   let currentOut: ReturnType<typeof createWriteStream> | null = null
   let currentHash: ReturnType<typeof createHash> | null = null
   let currentWritten = 0
+  let smallData: Buffer | null = null
+  const folders = new Set<string>()
+  const ensureFolder = async (dir: string): Promise<void> => {
+    if (folders.has(dir)) return
+    await mkdir(dir, { recursive: true })
+    folders.add(dir)
+  }
+  const writes = new Set<Promise<void>>()
+  let writeError: unknown = null
+  // Verifie puis ecrit sans attendre la fin ; attend seulement s'il y a deja trop d'ecritures en cours
+  const writeSmall = async (file: ExpectedArchiveFile, data: Buffer): Promise<void> => {
+    if (createHash('sha256').update(data).digest('hex') !== file.sha256) throw new Error(`Fichier corrompu après extraction : ${file.path}`)
+    const job: Promise<void> = writeFile(path.resolve(stagingDir, ...file.path.split('/')), data)
+      .then(() => { verified.add(file.path); onFile?.() }, error => { writeError ??= error })
+      .finally(() => { writes.delete(job) })
+    writes.add(job)
+    if (writes.size >= WRITE_CONCURRENCY) await Promise.race(writes)
+    if (writeError) throw writeError
+  }
 
   const closeOut = async (): Promise<void> => {
     if (!currentOut) return
@@ -138,24 +163,25 @@ export async function extractTarGzVerified(
 
           const dest = path.resolve(stagingDir, ...safe.split('/'))
           if (!dest.startsWith(rootAssets)) throw new Error(`Chemin hors Assets : ${safe}`)
-          await mkdir(path.dirname(dest), { recursive: true })
-          currentPath = safe
+          await ensureFolder(path.dirname(dest))
           currentExpected = exp
+          currentWritten = 0
+          if (size <= SMALL_ENTRY) {
+            if (size === 0) {
+              await writeSmall(exp, Buffer.alloc(0))
+              currentExpected = null
+            } else {
+              smallData = Buffer.allocUnsafe(size)
+              state = 'data'
+              remaining = size
+            }
+            continue
+          }
+          currentPath = safe
           currentOut = createWriteStream(dest)
           currentHash = createHash('sha256')
-          currentWritten = 0
-
-          if (size === 0) {
-            await closeOut()
-            if (currentHash.digest('hex') !== exp.sha256) throw new Error(`Empreinte différente pour ${safe}`)
-            verified.add(safe)
-            currentHash = null
-            currentExpected = null
-            if (padding > 0) { state = 'skip'; remaining = padding }
-          } else {
-            state = 'data'
-            remaining = size
-          }
+          state = 'data'
+          remaining = size
         } else if (state === 'pax') {
           const take = Math.min(remaining, buffer.length)
           paxChunks.push(buffer.subarray(0, take))
@@ -173,6 +199,20 @@ export async function extractTarGzVerified(
           const piece = buffer.subarray(0, take)
           buffer = buffer.subarray(take)
           remaining -= take
+          if (smallData) {
+            piece.copy(smallData, currentWritten)
+            currentWritten += piece.byteLength
+            if (remaining === 0) {
+              const data = smallData
+              smallData = null
+              await writeSmall(currentExpected!, data)
+              currentExpected = null
+              state = padding > 0 ? 'skip' : 'header'
+              remaining = padding
+              padding = 0
+            }
+            continue
+          }
           currentWritten += piece.byteLength
           currentHash!.update(piece)
           if (!currentOut!.write(piece)) {
@@ -190,6 +230,8 @@ export async function extractTarGzVerified(
               throw new Error(`Fichier corrompu après extraction : ${currentPath}`)
             }
             verified.add(currentPath)
+            onFile?.()
+            currentPath = ''
             currentHash = null
             currentExpected = null
             state = padding > 0 ? 'skip' : 'header'
@@ -205,12 +247,15 @@ export async function extractTarGzVerified(
       }
     }
     if (state !== 'header' || remaining !== 0) throw new Error('Archive tar.gz tronquée.')
+    await Promise.all(writes)
+    if (writeError) throw writeError
     if (verified.size !== expectedMap.size) {
       const missing = [...expectedMap.keys()].find(k => !verified.has(k))
       throw new Error(`Fichier manquant dans l’archive : ${missing}`)
     }
   } catch (error) {
     await closeOut().catch(() => undefined)
+    await Promise.all(writes)
     // Nettoyage du fichier en cours s'il est incomplet
     if (currentPath) await rm(path.resolve(stagingDir, ...currentPath.split('/')), { force: true }).catch(() => undefined)
     throw error

@@ -5,7 +5,7 @@ import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
 import type { MapManifest, MapManifestArchive, MapManifestFile, MapProblem, MapRetryReason, MapState } from '../../shared/contracts'
-import { allManifestFiles, emptyMapRecord, isGameManaged, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, safeRelativePath, type LocalMapRecord } from '../../shared/map'
+import { allManifestFiles, downloadWork, emptyMapRecord, isGameManaged, localMapRecordSchema, mapStatus, parseMapManifest, planMapDownload, safeRelativePath, type LocalMapRecord } from '../../shared/map'
 import { backoffMs, parseRetryAfter, RequestPacer, requestsPerSecondFor, sleep } from './requestPacer'
 import { extractTarGzVerified } from './tarGz'
 
@@ -45,9 +45,20 @@ type Options = {
 
 const PROGRESS_EVERY_MS = 250
 const SPEED_WINDOW_MS = 5_000
+// Temps restant mesure sur une minute : un SSD plein s'arrete par moments, et 5 s d'arret affichaient « 33 h restantes »
+const ETA_WINDOW_MS = 60_000
 const DISK_MARGIN = 256 * 1024 * 1024
 const STAGING = '.vinheim-maj'
-const DOWNLOAD_CONCURRENCY = 6
+// Mesure du 2027-01-02 sur le vrai R2 : chaque fichier coute environ 190 ms d'aller-retour, quelle que soit sa taille. A 6 a
+// la fois, on plafonne a 35 fichiers/s : des minutes a 99 % pour quelques Mo. Les petits passent donc nombreux a la fois,
+// EN MEME TEMPS que les gros (qui remplissent la connexion), au lieu d'etre tous gardes pour la fin.
+const DOWNLOAD_CONCURRENCY = 64
+const BIG_FILE = 1024 * 1024
+const BIG_CONCURRENCY = 6
+// Au-dela de BIG_CONCURRENCY, un gros fichier de plus seulement si l'ensemble des gros en cours reste sous ce poids
+const BIG_INFLIGHT_BYTES = 48 * 1024 * 1024
+const SIGN_BIG_AHEAD = 40
+const SIGNED_REQUESTS_PER_SECOND = 400
 const ADOPT_CONCURRENCY = 6
 const FILE_ROUNDS = 3
 const BUSY_GIVE_UP_MS = 30 * 60_000
@@ -418,12 +429,31 @@ export class MapService {
     const isArchiveStaged = (arc: MapManifestArchive): boolean => arc.files.every(f => isFileStaged(f))
     const archiveFilePath = (arc: MapManifestArchive): string => path.join(archivesDir, arc.key.replace(/[^A-Za-z0-9._-]/g, '_'))
 
+    // Archive complete laissee par une pause ou une fermeture pendant la decompression : reprise comme un .part entier (reverifie)
+    for (const arc of plan.archives) {
+      const complete = archiveFilePath(arc)
+      if (!isArchiveStaged(arc) && statOf(complete)) await rename(complete, `${complete}.part`).catch(() => undefined)
+    }
+
     // Progression : deja verifie + deja en .part + ce qui arrive
     let done =
       plan.files.reduce((sum, file) => sum + (isFileStaged(file) ? file.size : Math.min(file.size, statOf(`${stagedPath(file.path)}.part`)?.size ?? 0)), 0) +
       plan.archives.reduce((sum, arc) => sum + (isArchiveStaged(arc) ? arc.size : Math.min(arc.size, statOf(`${archiveFilePath(arc)}.part`)?.size ?? 0)), 0)
 
+    const filesIn = (archives: MapManifestArchive[]): number => archives.reduce((sum, arc) => sum + arc.files.length, 0)
+    const stagedArchives = plan.archives.filter(isArchiveStaged)
+    const totalRequests = plan.files.length + plan.archives.length
+    let doneRequests = plan.files.filter(isFileStaged).length + stagedArchives.length
+    const totalExtracted = filesIn(plan.archives)
+    let extracted = filesIn(stagedArchives)
+    const totalWork = downloadWork(plan.bytes, totalRequests, totalExtracted)
+    const workDone = (): number => downloadWork(done, doneRequests, extracted)
+    const advance = (): { percent: number; filesLeft: number } => ({
+      percent: totalWork > 0 ? Math.max(0, Math.min(100, Math.floor((workDone() / totalWork) * 100))) : 0,
+      filesLeft: totalRequests - doneRequests + totalExtracted - extracted
+    })
     const samples: Array<[number, number]> = [[Date.now(), done]]
+    const workSamples: Array<[number, number]> = [[Date.now(), workDone()]]
     let lastEmit = 0
     const waits = new Map<number, { until: number; reason: MapRetryReason }>()
     let active = 0
@@ -431,23 +461,31 @@ export class MapService {
     const waiting = (): { retryInSeconds: number; retryReason: MapRetryReason } | null => {
       const pausedFor = (transfer?.pacer.pausedUntil() ?? 0) - Date.now()
       if (transfer && pausedFor > 0 && Date.now() - transfer.lastByteAt >= 1_000) return { retryInSeconds: Math.ceil(pausedFor / 1000), retryReason: 'busy' }
-      if (!waits.size || waits.size < active) return null
+      // Tous attendent, ou la plupart et plus un octet n'arrive (une connexion figee ne doit pas cacher la coupure)
+      const silent = !!transfer && Date.now() - transfer.lastByteAt >= 1_000
+      if (!waits.size || waits.size < (silent ? active / 2 : active)) return null
       const first = [...waits.values()].reduce((a, b) => b.until < a.until ? b : a)
       return { retryInSeconds: Math.max(1, Math.ceil((first.until - Date.now()) / 1000)), retryReason: first.reason }
     }
-    const speed = (): number => {
+    // Temps restant compte en octets ET en fichiers (downloadWork) : des milliers de petits fichiers pesent peu mais prennent du temps
+    const speed = (): { bytesPerSecond: number; secondsLeft?: number } => {
       const now = Date.now()
       while (samples.length > 2 && now - samples[0]![0] > SPEED_WINDOW_MS) samples.shift()
       const [t0, b0] = samples[0]!
-      return now - t0 < 500 ? 0 : Math.max(0, Math.round((done - b0) / ((now - t0) / 1000)))
+      if (now - t0 < 500) return { bytesPerSecond: 0 }
+      while (workSamples.length > 2 && now - workSamples[0]![0] > ETA_WINDOW_MS) workSamples.shift()
+      const [t1, w1] = workSamples[0]!
+      const work = (workDone() - w1) / ((now - t1) / 1000)
+      return { bytesPerSecond: Math.max(0, Math.round((done - b0) / ((now - t0) / 1000))), ...(work > 0 ? { secondsLeft: Math.max(1, Math.ceil((totalWork - workDone()) / work)) } : {}) }
     }
     const progress = (force = false): void => {
       const now = Date.now()
       if (!force && now - lastEmit < PROGRESS_EVERY_MS) return
       lastEmit = now
       samples.push([now, done])
+      if (now - workSamples.at(-1)![0] >= 1_000) workSamples.push([now, workDone()])
       const wait = waiting()
-      this.set({ status: 'downloading', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: wait ? 0 : speed(), ...wait })
+      this.set({ status: 'downloading', ...base, doneBytes: done, totalBytes: plan.bytes, ...advance(), ...(wait ? { bytesPerSecond: 0, ...wait } : speed()) })
     }
     let ticker: NodeJS.Timeout | undefined
 
@@ -477,9 +515,24 @@ export class MapService {
         ...plan.archives.filter(a => !isArchiveStaged(a)).map((archive): WorkItem => ({ kind: 'archive', key: archive.key, size: archive.size, sha256: archive.sha256, archive }))
       ].sort((a, b) => b.size - a.size)
 
-      let next = 0
-      // Fichiers suivants de la liste, avec ceux que les autres telechargements viennent de prendre et n'ont pas encore demandes
-      const upcoming = (max: number): string[] => todo.slice(Math.max(0, next - DOWNLOAD_CONCURRENCY), next + max).map(item => item.key)
+      const big = todo.filter(item => item.size >= BIG_FILE)
+      const small = todo.filter(item => item.size < BIG_FILE)
+      let nextBig = 0
+      let nextSmall = 0
+      let bigActive = 0
+      let bigBytes = 0
+      const running = new Set<WorkItem>()
+      // Prochain fichier a prendre, ou null s'il faut attendre qu'une place se libere
+      const take = (): WorkItem | null => {
+        const candidate = big[nextBig]
+        if (candidate && (bigActive < BIG_CONCURRENCY || bigBytes + candidate.size <= BIG_INFLIGHT_BYTES)) { nextBig++; return candidate }
+        return small[nextSmall] ? small[nextSmall++]! : null
+      }
+      // Fichiers en cours (peut-etre sans lien encore), puis les suivants des deux listes
+      const upcoming = (max: number): string[] => {
+        const ahead = [...running, ...big.slice(nextBig, nextBig + SIGN_BIG_AHEAD)]
+        return [...ahead, ...small.slice(nextSmall, nextSmall + max)].map(item => item.key)
+      }
       const urlCache = this.options.r2Signer ? new SignedUrlCache(this.options.r2Signer, this.options.log, upcoming) : null
       if (urlCache && todo.length) {
         // Pre-signer le premier lot pour demarrer immediatement a plein debit
@@ -498,7 +551,7 @@ export class MapService {
       }
 
       const rate = this.options.requestsPerSecond ?? (urlCache
-        ? 200
+        ? SIGNED_REQUESTS_PER_SECOND
         : Math.min(...new Set(todo.filter(i => i.kind === 'file' && i.staticUrl).map(i => requestsPerSecondFor((i as { staticUrl: string }).staticUrl))), Infinity))
       const workers = new AbortController()
       const onPause = (): void => workers.abort()
@@ -518,61 +571,80 @@ export class MapService {
       let saved = Date.now()
       ticker = setInterval(() => progress(), 1_000)
 
-      const work = async (id: number): Promise<void> => {
-        while (next < todo.length && !workers.signal.aborted) {
-          const item = todo[next++]!
-          const startedAt = Date.now()
-          const itemTransfer: Transfer = {
-            ...shared,
-            get lastByteAt() { return shared.lastByteAt },
-            onWait: wait => {
-              if (wait) waits.set(id, wait); else waits.delete(id)
-              progress(true)
-            }
+      const run = async (item: WorkItem, id: number): Promise<void> => {
+        const startedAt = Date.now()
+        const itemTransfer: Transfer = {
+          ...shared,
+          get lastByteAt() { return shared.lastByteAt },
+          onWait: wait => {
+            if (wait) waits.set(id, wait); else waits.delete(id)
+            progress(true)
           }
-          try {
-            if (item.kind === 'file') {
-              const destination = stagedPath(item.file.path)
-              await mkdir(path.dirname(destination), { recursive: true })
-              await this.fetchWithRetry(item.key, item.size, item.sha256, destination, force => resolveUrl(item, force), !!urlCache, itemTransfer)
-              stage.files[item.file.path] = { size: item.file.size, sha256: item.file.sha256 }
-            } else {
-              const arcDest = archiveFilePath(item.archive)
-              await mkdir(archivesDir, { recursive: true })
-              await this.fetchWithRetry(item.key, item.size, item.sha256, arcDest, force => resolveUrl(item, force), !!urlCache, itemTransfer)
-              try {
-                await extractTarGzVerified(arcDest, stagingDir, item.archive.files, workers.signal)
-              } catch (extractErr) {
-                await rm(arcDest, { force: true }).catch(() => undefined)
-                if (workers.signal.aborted) return
-                throw new GiveUpError('corrupt', `Archive ${item.key} corrompue : ${String(extractErr)}`)
-              }
-              await rm(arcDest, { force: true }).catch(() => undefined)
-              for (const f of item.archive.files) {
-                stage.files[f.path] = { size: f.size, sha256: f.sha256 }
-              }
-            }
-          } catch (error) {
-            waits.delete(id)
-            if (workers.signal.aborted) return
-            if (error instanceof GiveUpError && error.reason === 'auth') {
-              failure = error; workers.abort(); return
-            }
-            const alive = shared.lastByteAt > startedAt && Date.now() - shared.lastByteAt < this.retry.maxDelayMs + this.retry.stallMs
-            if (!(error instanceof GiveUpError) || !alive) { failure = error; workers.abort(); return }
-            if (error.reason === 'corrupt') { failure ??= error; continue }
-            const round = (rounds.get(item.key) ?? 1) + 1
-            rounds.set(item.key, round)
-            if (round <= FILE_ROUNDS) { this.options.log(`Map : ${item.key} remis en fin de liste (passage ${round}/${FILE_ROUNDS}).`); todo.push(item) }
-            else failure ??= error
-            continue
-          }
-          if (!saving && Date.now() - saved >= STAGING_SAVE_MS) saving = writeJson(stagingFile, stage).catch(() => undefined).finally(() => { saved = Date.now(); saving = null })
         }
+        try {
+          if (item.kind === 'file') {
+            const destination = stagedPath(item.file.path)
+            await mkdir(path.dirname(destination), { recursive: true })
+            await this.fetchWithRetry(item.key, item.size, item.sha256, destination, force => resolveUrl(item, force), !!urlCache, itemTransfer)
+            stage.files[item.file.path] = { size: item.file.size, sha256: item.file.sha256 }
+          } else {
+            const arcDest = archiveFilePath(item.archive)
+            await mkdir(archivesDir, { recursive: true })
+            await this.fetchWithRetry(item.key, item.size, item.sha256, arcDest, force => resolveUrl(item, force), !!urlCache, itemTransfer)
+            let fromArchive = 0
+            try {
+              await extractTarGzVerified(arcDest, stagingDir, item.archive.files, workers.signal, () => { fromArchive++; extracted++; progress() })
+            } catch (extractErr) {
+              extracted -= fromArchive
+              // Pause pendant la decompression : l'archive, complete, reste pour la reprise
+              if (workers.signal.aborted) return
+              await rm(arcDest, { force: true }).catch(() => undefined)
+              throw new GiveUpError('corrupt', `Archive ${item.key} corrompue : ${String(extractErr)}`)
+            }
+            await rm(arcDest, { force: true }).catch(() => undefined)
+            for (const f of item.archive.files) {
+              stage.files[f.path] = { size: f.size, sha256: f.sha256 }
+            }
+          }
+        } catch (error) {
+          waits.delete(id)
+          if (workers.signal.aborted) return
+          if (error instanceof GiveUpError && error.reason === 'auth') {
+            failure = error; workers.abort(); return
+          }
+          const alive = shared.lastByteAt > startedAt && Date.now() - shared.lastByteAt < this.retry.maxDelayMs + this.retry.stallMs
+          if (!(error instanceof GiveUpError) || !alive) { failure = error; workers.abort(); return }
+          if (error.reason === 'corrupt') { failure ??= error; return }
+          const round = (rounds.get(item.key) ?? 1) + 1
+          rounds.set(item.key, round)
+          if (round <= FILE_ROUNDS) { this.options.log(`Map : ${item.key} remis en fin de liste (passage ${round}/${FILE_ROUNDS}).`); (item.size >= BIG_FILE ? big : small).push(item) }
+          else failure ??= error
+          return
+        }
+        doneRequests++
+        if (!saving && Date.now() - saved >= STAGING_SAVE_MS) saving = writeJson(stagingFile, stage).catch(() => undefined).finally(() => { saved = Date.now(); saving = null })
       }
       try {
-        active = Math.min(DOWNLOAD_CONCURRENCY, todo.length)
-        await Promise.all(Array.from({ length: active }, (_, id) => work(id).finally(() => { active-- })))
+        await new Promise<void>((resolve, reject) => {
+          let id = 0
+          // Chaque fichier termine laisse sa place aux suivants
+          const pump = (): void => {
+            while (active < DOWNLOAD_CONCURRENCY && !workers.signal.aborted) {
+              const item = take()
+              if (!item) break
+              const isBig = item.size >= BIG_FILE
+              active++; running.add(item)
+              if (isBig) { bigActive++; bigBytes += item.size }
+              run(item, id++).then(() => {
+                active--; running.delete(item)
+                if (isBig) { bigActive--; bigBytes -= item.size }
+                pump()
+              }).catch(reject)
+            }
+            if (!active) resolve()
+          }
+          pump()
+        })
       } finally {
         controller.signal.removeEventListener('abort', onPause)
         await saving
@@ -583,15 +655,28 @@ export class MapService {
       clearInterval(ticker)
 
       // Tout est la et verifie : bascule atomique vers le dossier du jeu
-      this.set({ status: 'verifying', ...base })
+      const totalFiles = allPlannedFiles.length
+      this.set({ status: 'verifying', ...base, doneFiles: 0, totalFiles })
+      const ready = await statAll(stagingDir, allPlannedFiles.map(file => file.path))
       for (const file of allPlannedFiles) {
-        if (statOf(stagedPath(file.path))?.size !== file.size) throw new GiveUpError('corrupt', `Fichier manquant avant la bascule : ${file.path}`)
+        if (ready.get(file.path)?.size !== file.size) throw new GiveUpError('corrupt', `Fichier manquant avant la bascule : ${file.path}`)
       }
-      for (const file of allPlannedFiles) {
-        const target = path.join(folder, ...file.path.split('/'))
-        await mkdir(path.dirname(target), { recursive: true })
-        await rename(stagedPath(file.path), target)
-        record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: statOf(target)?.mtime }
+      for (const dir of new Set(allPlannedFiles.map(file => path.dirname(path.join(folder, ...file.path.split('/')))))) await mkdir(dir, { recursive: true })
+      let moved = 0
+      let swapEmit = Date.now()
+      try {
+        // Un par un : mesure sur Windows, 1 600 renommages prennent 0,7 s ainsi et 8,7 s a 16 a la fois
+        for (const file of allPlannedFiles) {
+          await rename(stagedPath(file.path), path.join(folder, ...file.path.split('/')))
+          // Le renommage garde la date du fichier : pas besoin de la relire
+          record.files[file.path] = { size: file.size, sha256: file.sha256, mtime: ready.get(file.path)?.mtime }
+          moved++
+          if (Date.now() - swapEmit >= PROGRESS_EVERY_MS) { swapEmit = Date.now(); this.set({ status: 'verifying', ...base, doneFiles: moved, totalFiles }) }
+        }
+      } catch (error) {
+        // Ce qui est deja en place est retenu : l'essai suivant ne le retelecharge pas
+        await this.writeRecord(record).catch(() => undefined)
+        throw error
       }
       const wanted = new Set(allManifestFiles(manifest).map(file => file.path))
       for (const old of Object.keys(record.files)) {
@@ -606,7 +691,7 @@ export class MapService {
       this.options.log(`Map ${manifest.version} installée (${allPlannedFiles.length} fichier(s)).`)
       return this.set({ status: 'ready', ...base })
     } catch (error) {
-      if (controller.signal.aborted) return this.set({ status: 'paused', ...base, doneBytes: done, totalBytes: plan.bytes, bytesPerSecond: 0 })
+      if (controller.signal.aborted) return this.set({ status: 'paused', ...base, doneBytes: done, totalBytes: plan.bytes, ...advance(), bytesPerSecond: 0 })
       this.options.log(`Map : téléchargement interrompu (${String(error)})`)
       if (error instanceof DiskFullError) return this.set({ status: 'error', reason: 'disk', needBytes: error.needBytes, message: 'Pas assez de place sur le disque.', folder })
       if (error instanceof GiveUpError) return this.set({ status: 'error', reason: error.reason, message: error.message, folder })
@@ -822,7 +907,7 @@ async function fetchResumable(
   }
 }
 
-const AGENTS = { http: new http.Agent({ keepAlive: true, maxSockets: 32 }), https: new https.Agent({ keepAlive: true, maxSockets: 32 }) }
+const AGENTS = { http: new http.Agent({ keepAlive: true, maxSockets: DOWNLOAD_CONCURRENCY }), https: new https.Agent({ keepAlive: true, maxSockets: DOWNLOAD_CONCURRENCY }) }
 
 function httpGet(url: string, headers: Record<string, string>, signal: AbortSignal, redirects = 3): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {

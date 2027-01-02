@@ -237,6 +237,23 @@ describe('R2 ferme : liens signes, renouvellement et archives .tar.gz', () => {
     expect(states.some(s => s.status === 'downloading' && s.retryReason === 'busy')).toBe(false)
   })
 
+  it('pause ou fermeture pendant la decompression : l archive complete est reprise sans etre retelechargee', async () => {
+    await setup()
+    const data = Buffer.from('modele hache')
+    const file = 'Assets/vinland-sword-shield-anims/hache.uasset'
+    const key = 'Packs/vinland-sword-shield-anims/Haches.tar.gz'
+    const arc = makeTarGz({ [file]: data })
+    objects.set('manifest.json', Buffer.from(JSON.stringify({ version: '7', files: [], archives: [{ key, size: arc.length, sha256: sha(arc), files: [{ path: file, size: data.length, sha256: sha(data) }] }] })))
+    // L'archive n'est pas sur le serveur : la redemander echouerait
+    const transit = path.join(dir, 'game', 'Server', '.vinheim-maj')
+    await mkdir(path.join(transit, '.archives'), { recursive: true })
+    await writeFile(path.join(transit, 'etat.json'), JSON.stringify({ version: '7', files: {} }))
+    await writeFile(path.join(transit, '.archives', key.replace(/[^A-Za-z0-9._-]/g, '_')), arc)
+    const map = new MapService({ manifestUrl: '', r2Signer: makeSigner(), gameFolder: () => path.join(dir, 'game'), stateFile: path.join(dir, 'map-state.json'), emit: () => undefined, log: () => undefined, freeSpace: async () => null })
+    expect((await map.download()).status).toBe('ready')
+    expect(await readFile(path.join(dir, 'game', 'Server', ...file.split('/')), 'utf8')).toBe('modele hache')
+  })
+
   it('refuse proprement (reason=auth) si le joueur n est pas whiteliste', async () => {
     await setup()
     const map = new MapService({

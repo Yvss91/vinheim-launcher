@@ -429,14 +429,37 @@ describe('telechargement blinde de la map', () => {
   it('internet coupe pour de bon : abandon rapide avec la cause reseau, sans passer sur chaque fichier', async () => {
     await setup()
     const entries: Record<string, Buffer> = {}
-    for (let i = 0; i < 100; i++) entries[`w${i}.uasset`] = big('w', 1000 + i)
+    for (let i = 0; i < 300; i++) entries[`w${i}.uasset`] = big('w', 1000 + i)
     publish('1', entries)
     behaviour = { chunk: 64 * 1024, delayMs: 0, down: true }
     const states: MapState[] = []
-    const state = await service(states).download()
+    const state = await service(states, { requestsPerSecond: 5000 }).download()
     expect(state.status === 'error' && state.reason).toBe('network')
-    expect(new Set(requests.map(r => r.url)).size).toBeLessThan(10)
+    // Seuls les fichiers deja en cours (64 au plus) sont essayes, jamais toute la liste
+    expect(new Set(requests.map(r => r.url)).size).toBeLessThanOrEqual(64)
     expect(states.some(s => s.status === 'downloading' && s.retryReason === 'network')).toBe(true)
+  })
+
+  it('les petits fichiers arrivent pendant les gros, pas tous a la fin ; pourcentage et temps restant comptent les fichiers', async () => {
+    await setup()
+    const entries: Record<string, Buffer> = {}
+    for (let i = 0; i < 8; i++) entries[`gros${i}.pak`] = big(String(i), 8 * 1024 * 1024)
+    for (let i = 0; i < 200; i++) entries[`petit${i}.uasset`] = big('p', 500 + i)
+    publish('1', entries)
+    behaviour = { chunk: 256 * 1024, delayMs: 10 }
+    const states: MapState[] = []
+    expect((await service(states, { requestsPerSecond: 5000 }).download()).status).toBe('ready')
+    // au plus 6 gros a la fois au depart (48 Mo en cours), et des petits demandes avant le dernier gros
+    const order = requests.map(r => r.url)
+    const lastBig = order.reduce((last, url, i) => url.includes('gros') ? i : last, -1)
+    expect(order.slice(0, lastBig).filter(url => url.includes('petit')).length).toBeGreaterThan(50)
+    const percents = states.flatMap(s => s.status === 'downloading' ? [s.percent ?? -1] : [])
+    expect(percents).toEqual([...percents].sort((a, b) => a - b))
+    expect(percents.at(-1)).toBeGreaterThan(percents[0]!)
+    const first = states.find(s => s.status === 'downloading')
+    expect(first?.status === 'downloading' && first.filesLeft).toBe(208)
+    const swap = states.filter(s => s.status === 'verifying')
+    expect(swap[0]).toMatchObject({ doneFiles: 0, totalFiles: 208 })
   })
 
   it('User-Agent explicite sur chaque fichier', async () => {
