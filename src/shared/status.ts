@@ -42,20 +42,26 @@ export function computeView({ game, map, steamRunning, server, nanos }: ViewInpu
       return { phase: 'update', line: map.status === 'missing' ? 'Préparation du téléchargement de la carte…' : map.installed === map.version ? 'Réparation de fichiers de la carte…' : 'Nouvelle version de la carte…', percent: 0, detail: `${formatBytes(map.downloadBytes)} à télécharger`, paused: false, canPause: false }
     case 'downloading':
     case 'paused': {
-      const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
+      const percent = map.percent ?? (map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0)
       const sizes = formatProgress(map.doneBytes, map.totalBytes)
       if (map.status === 'paused') return { phase: 'update', line: 'Téléchargement en pause', percent, detail: sizes, paused: true, canPause: true }
       // Il reste des essais : jamais « Connexion coupée » ici, seulement en echec definitif (status error)
       if (map.retryInSeconds) return { phase: 'update', line: `${map.retryReason === 'busy' ? 'Serveur très demandé, reprise' : 'Reprise automatique'} dans ${map.retryInSeconds} s`, percent, detail: sizes, paused: false, canPause: true }
-      const left = map.bytesPerSecond > 0 ? formatEta(Math.max(0, map.totalBytes - map.doneBytes) / map.bytesPerSecond) : ''
-      const speed = map.bytesPerSecond > 0 ? ` · ${formatBytes(map.bytesPerSecond)}/s` : ''
+      const left = map.secondsLeft ? formatEta(map.secondsLeft) : map.bytesPerSecond > 0 ? formatEta(Math.max(0, map.totalBytes - map.doneBytes) / map.bytesPerSecond) : ''
+      // Presque tous les octets sont la : le nombre de fichiers restants dit mieux ou on en est que des Ko/s
+      const filesLeft = map.filesLeft ?? 0
+      const speed = filesLeft > 1 && map.doneBytes >= map.totalBytes * 0.99 ? ` · ${filesLeft.toLocaleString('fr-FR')} fichiers` : map.bytesPerSecond > 0 ? ` · ${formatBytes(map.bytesPerSecond)}/s` : ''
       return { phase: 'update', line: `Mise à jour de la carte ${map.version}`, percent, detail: `${sizes}${speed}${left ? ` · ${left} restantes` : ''}`, paused: false, canPause: true }
     }
     case 'scanning': {
       const percent = map.totalBytes > 0 ? Math.min(100, Math.floor((map.doneBytes / map.totalBytes) * 100)) : 0
       return { phase: 'update', line: 'Vérification des fichiers de la carte…', percent, detail: `${formatProgress(map.doneBytes, map.totalBytes)} vérifiés`, paused: false, canPause: false }
     }
-    case 'verifying': return { phase: 'update', line: 'Installation de la nouvelle carte…', percent: 100, detail: 'Vérification terminée', paused: false, canPause: false }
+    case 'verifying': {
+      const total = map.totalFiles ?? 0
+      const moved = map.doneFiles ?? 0
+      return { phase: 'update', line: 'Installation de la nouvelle carte…', percent: total > 0 ? Math.min(100, Math.floor((moved / total) * 100)) : 100, detail: total > 0 ? `${moved.toLocaleString('fr-FR')} / ${total.toLocaleString('fr-FR')} fichiers en place` : 'Vérification terminée', paused: false, canPause: false }
+    }
     case 'error':
       switch (map.reason) {
         case 'nogame': return problem('nogame', 'nanos world Playtest n’est pas installé', 'Installe nanos world Playtest sur Steam, puis Réessayer.', 'install')

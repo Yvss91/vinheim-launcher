@@ -49,9 +49,10 @@ export type MapState =
   | { status: 'ready'; version: string; name: string; folder: string }
   | { status: 'missing' | 'outdated'; version: string; name: string; installed: string | null; downloadBytes: number; files: number; folder: string }
   // retryInSeconds : plus aucun fichier n'avance, nouvel essai automatique dans N s (reprise ou il en etait)
-  | { status: 'downloading' | 'paused'; version: string; name: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; folder: string; retryInSeconds?: number; retryReason?: MapRetryReason }
+  | { status: 'downloading' | 'paused'; version: string; name: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; percent?: number; filesLeft?: number; secondsLeft?: number; folder: string; retryInSeconds?: number; retryReason?: MapRetryReason }
+  // percent et secondsLeft comptent les octets ET les fichiers (downloadWork) ; filesLeft : a telecharger ou a sortir des archives
   // verifying : tout est telecharge et verifie, la nouvelle carte remplace l'ancienne (quelques secondes)
-  | { status: 'verifying'; version: string; name: string; folder: string }
+  | { status: 'verifying'; version: string; name: string; folder: string; doneFiles?: number; totalFiles?: number }
   // scanning : verification complete des fichiers deja installes (sha256 de chacun), au demarrage du launcher
   | { status: 'scanning'; version: string; name: string; doneBytes: number; totalBytes: number; folder: string }
   | { status: 'error'; message: string; folder: string | null; reason?: MapProblem; needBytes?: number }

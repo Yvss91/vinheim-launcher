@@ -156,6 +156,12 @@ export function mapStatus(local: LocalMapRecord, plan: { files: MapManifestFile[
   return local.version ? 'outdated' : 'missing'
 }
 
+// Travail d'un telechargement : les octets, plus un forfait par fichier demande (aller-retour vers le serveur) et par fichier
+// a sortir d'une archive (ecriture). Sans eux, la barre affiche 99 % et « 26 s » alors qu'il reste des milliers de fichiers.
+const WORK_PER_REQUEST = 256 * 1024
+const WORK_PER_EXTRACTED = 32 * 1024
+export function downloadWork(bytes: number, requests: number, extracted: number): number { return bytes + requests * WORK_PER_REQUEST + extracted * WORK_PER_EXTRACTED }
+
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`
   if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2).toLocaleString('fr-FR')} Mo`
@@ -180,5 +186,6 @@ export function formatEta(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return ''
   if (seconds < 60) return `${Math.ceil(seconds)} s`
   if (seconds < 3600) return `${Math.ceil(seconds / 60)} min`
-  return `${Math.floor(seconds / 3600)} h ${String(Math.ceil((seconds % 3600) / 60)).padStart(2, '0')}`
+  const minutes = Math.ceil(seconds / 60)
+  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`
 }

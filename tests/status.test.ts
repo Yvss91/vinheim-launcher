@@ -12,6 +12,17 @@ describe('mini launcher : etat affiche', () => {
     expect(view({ map: { status: 'disabled' } }).phase).toBe('ready')
   })
 
+  it('fin avec des milliers de petits fichiers : pas de faux 99 %, fichiers restants affiches, installation suivie', () => {
+    const v = view({ map: { status: 'downloading', version: '4', name: 'V', doneBytes: 16.3 * 1024 ** 3, totalBytes: 16.4 * 1024 ** 3, bytesPerSecond: 98 * 1024, percent: 92, filesLeft: 5000, secondsLeft: 130, folder: 'D:' } })
+    if (v.phase !== 'update') throw new Error(v.phase)
+    expect(v.percent).toBe(92)
+    expect(v.detail).toMatch(/5.000 fichiers/)
+    expect(v.detail).not.toContain('Ko/s')
+    expect(v.detail).toContain('3 min restantes')
+    const swap = view({ map: { status: 'verifying', version: '4', name: 'V', folder: 'D:', doneFiles: 500, totalFiles: 2000 } })
+    expect(swap.phase === 'update' && swap.percent).toBe(25)
+  })
+
   it('mise a jour : progression, vitesse, temps restant, pause', () => {
     const v = view({ map: { status: 'downloading', version: '4', name: 'V', doneBytes: 512 * 1024 ** 2, totalBytes: 2 * 1024 ** 3, bytesPerSecond: 10 * 1024 ** 2, folder: 'D:' } })
     expect(v.phase).toBe('update')
