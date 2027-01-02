@@ -12,6 +12,7 @@ export const launcherSettingsSchema = z.object({
   gameServer: z.enum(['main', 'dev']).catch('main'),
   autoUpdateMap: z.boolean().catch(true),
   boostFps: z.boolean().catch(false),
+  shareDiag: z.enum(['ask', 'yes', 'no']).catch('ask'),
   language: z.literal('fr'),
   theme: z.literal('vinheim')
 })

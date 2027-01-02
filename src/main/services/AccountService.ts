@@ -29,7 +29,7 @@ export class AccountService {
   private get http(): typeof fetch { return this.deps.fetch ?? fetch }
 
   private async call(path: string, init: RequestInit = {}): Promise<Response> {
-    return this.http(`${this.deps.panelUrl}${path}`, { ...init, cache: 'no-store', signal: AbortSignal.timeout(8_000), headers: { Accept: 'application/json', ...(init.headers ?? {}) } })
+    return this.http(`${this.deps.panelUrl}${path}`, { ...init, cache: 'no-store', signal: init.signal ?? AbortSignal.timeout(8_000), headers: { Accept: 'application/json', ...(init.headers ?? {}) } })
   }
 
   /** Profil courant ; relu sur le site au plus une fois par minute. */
